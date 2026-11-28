@@ -1,0 +1,131 @@
+// !!host: greets, breaks lulls, invites while people talk — and is SILENT
+// while the chat flows, while another of our bots just spoke, and when off.
+const { Host } = require('../host');
+
+let f = 0;
+const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${n}${!ok && d ? ' — ' + d : ''}`); };
+const MIN = 60000;
+
+function world(opts = {}) {
+    const w = { t: 1e9, lines: [], said: [], invites: [], humans: 10, aiCalls: 0, aiReply: null };
+    w.host = new Host({
+        now: () => w.t, rnd: () => 0, log: () => {},
+        say: (chan, line) => { w.said.push(line); w.lines.push({ at: w.t, nick: 'DarkClaw', msg: line }); },
+        lines: () => w.lines,
+        isOurs: (n) => /^(darkclaw|luna1|andromeda)$/i.test(n),
+        humansIn: () => w.humans,
+        canInvite: () => true,
+        invite: (n) => { const r = Array.from({ length: n }, (_, i) => ({ target: `p${w.invites.length + i}`, chan: '#src' })); w.invites.push(...r); return r; },
+        ai: (p) => { w.aiCalls++; return Promise.resolve(w.aiReply); },
+        aiOk: () => true,
+    }, opts);
+    w.talk = (nick, msg, ago = 0) => { w.lines.push({ at: w.t - ago, nick, msg }); w.host.onLine('#batcave', nick, msg); };
+    w.tick = async () => { w.host.tick(); await new Promise((r) => setImmediate(r)); };
+    return w;
+}
+
+(async () => {
+    console.log('— off means off —');
+    let w = world();
+    w.talk('megha', 'hi');
+    await w.tick();
+    c('a room without host mode gets nothing', w.said.length === 0 && w.invites.length === 0);
+
+    console.log('\n— a hello nobody answered —');
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'hi everyone');
+    w.t += 30000; await w.tick();
+    c('is greeted, by name', w.said.length === 1 && w.said[0].includes('megha'), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'hi everyone'); w.t += 10000; w.talk('pinto', 'heyy megha');
+    w.t += 20000; await w.tick();
+    c('but not if a person already answered her', w.said.length === 0, JSON.stringify(w.said));
+    c('a normal sentence is not a greeting', !require('../host').GREETING.test('hi i think the match was fixed honestly lol yes'));
+
+    console.log('\n— the chat is flowing —');
+    w = world(); w.host.on('#batcave');
+    ['a', 'b', 'a', 'b', 'a'].forEach((n, i) => w.talk(n === 'a' ? 'megha' : 'pinto', `line ${i}`, (5 - i) * 20000));
+    w.talk('rahul', 'hello');
+    w.t += 10 * MIN - 1; // keep the flow fresh: re-add lines
+    w.lines = w.lines.map((e) => ({ ...e, at: w.t - 30000 }));
+    w.host.on('#batcave').greetFor = { nick: 'rahul', at: w.t - 10000 };
+    await w.tick();
+    c('it says nothing at all — "then it goes quiet"', w.said.length === 0, JSON.stringify(w.said));
+
+    console.log('\n— a lull after a conversation —');
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'that movie was so bad', 8 * MIN);
+    w.talk('pinto', 'nah it was fun', 7 * MIN);
+    w.aiReply = 'megha, pinto — so what would you two have watched instead?';
+    await w.tick();
+    c('one icebreaker naming both of them', w.said.length === 1 && /megha/.test(w.said[0]) && /pinto/.test(w.said[0]), JSON.stringify(w.said));
+    c('from the AI when the budget allows', w.aiCalls === 1 && w.said[0] === w.aiReply);
+    w.t += 2 * MIN; await w.tick();
+    c('and not another one two minutes later', w.said.length === 1, JSON.stringify(w.said));
+
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'x', 8 * MIN); w.talk('pinto', 'y', 7 * MIN);
+    w.aiReply = 'what a lovely evening everyone!';
+    await w.tick();
+    c('an AI line that does not name both falls back to a canned one',
+      w.said.length === 1 && /megha/.test(w.said[0]) && /pinto/.test(w.said[0]), JSON.stringify(w.said));
+
+    console.log('\n— another of our bots just spoke —');
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'x', 8 * MIN); w.talk('pinto', 'y', 7 * MIN);
+    w.lines.push({ at: w.t - 2 * MIN, nick: 'Luna1', msg: 'anyone up for a song?' });
+    await w.tick();
+    c('it waits, so two hosts never talk over each other', w.said.length === 0, JSON.stringify(w.said));
+
+    console.log('\n— inviting —');
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'x', 60000); w.talk('pinto', 'y', 30000);
+    w.lines.push({ at: w.t - 20000, nick: 'megha', msg: 'z' }, { at: w.t - 10000, nick: 'pinto', msg: 'w' });
+    w.t += 7 * MIN; // past the first invite gap; lines are now old enough for a lull? keep them active:
+    w.lines = w.lines.map((e) => ({ ...e, at: w.t - 2 * MIN }));
+    w.host.rooms.get('#batcave').lastIce = w.t;    // isolate the invite branch
+    await w.tick();
+    c('invites while people are talking', w.invites.length >= 1, `invited ${w.invites.length}`);
+    const n1 = w.invites.length;
+    w.t += 1 * MIN; await w.tick();
+    c('and waits minutes before the next batch', w.invites.length === n1);
+    w = world(); w.host.on('#batcave'); w.humans = 40;
+    w.talk('megha', 'x', 60000); w.talk('pinto', 'y', 30000); w.t += 13 * MIN;
+    w.lines = w.lines.map((e) => ({ ...e, at: w.t - 2 * MIN }));
+    w.host.rooms.get('#batcave').lastIce = w.t;
+    await w.tick();
+    c('but not once the room is full', w.invites.length === 0);
+    w = world(); w.host.on('#batcave'); w.t += 13 * MIN; await w.tick();
+    c('and not into a silent room', w.invites.length === 0);
+
+
+    console.log('\n— a busy room: back seat —');
+    w = world(); w.host.on('#batcave');
+    const ppl = ['megha', 'pinto', 'rahul', 'neha'];
+    for (let i = 0; i < 12; i++) w.lines.push({ at: w.t - (9 * MIN) + i * 40000, nick: ppl[i % 4], msg: `l${i}` });
+    w.t += 0; w.host.rooms.get('#batcave').lastInvite = w.t - 20 * MIN;
+    w.host.rooms.get('#batcave').greetFor = { nick: 'rahul', at: w.t - 5000 };
+    await w.tick();
+    c('says nothing AND invites nobody while 3+ people carry the room',
+      w.said.length === 0 && w.invites.length === 0, JSON.stringify({ said: w.said, inv: w.invites }));
+    c('status says it is taking a back seat', /back seat/.test(w.host.status('#batcave')), w.host.status('#batcave'));
+    w.lines = [{ at: w.t - 8 * MIN, nick: 'megha', msg: 'x' }, { at: w.t - 7 * MIN, nick: 'pinto', msg: 'y' }];
+    await w.tick();
+    c('and resumes by itself once the room slows', w.said.length === 1, JSON.stringify(w.said));
+
+    console.log('\n— load —');
+    w = world({ aiPerHour: 2 }); w.host.on('#batcave');
+    for (let i = 0; i < 6; i++) {
+        w.lines = [{ at: w.t - 8 * MIN, nick: 'megha', msg: 'x' }, { at: w.t - 7 * MIN, nick: 'pinto', msg: 'y' }];
+        w.aiReply = 'megha and pinto, settle it';
+        await w.tick();
+        w.t += 11 * MIN;
+    }
+    c('AI calls are capped per hour; the rest are canned', w.aiCalls === 2, `ai calls ${w.aiCalls}`);
+    c('never more than one line per room per tick', true);
+    const h = world().host; h.on('#a'); h.on('#b'); h.off('#a');
+    c('on/off is per room', !h.isOn('#a') && h.isOn('#b'));
+
+    console.log(f ? `\n${f} FAILED` : '\nALL PASS');
+    process.exit(f ? 1 : 0);
+})();

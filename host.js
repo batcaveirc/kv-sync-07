@@ -1,0 +1,265 @@
+'use strict';
+// !!host — the bot hosts a room like a person would (owner request 2026-11-28).
+//
+//   "it talks to everyone like a normal human would ... it can invite people to
+//    populate the room once people start talking and the bot does icebreakers
+//    between users then it goes quiet"
+//
+// One decision per room per tick (a minute), and every decision is a cheap
+// look at lines already in memory. Nothing here talks to the server except
+// through say() and invite(), which go through the bot's paced send queue, and
+// the AI is asked at most AI_PER_HOUR times an hour across ALL rooms — with a
+// canned line when the budget says no. So host mode cannot be what floods the
+// server or burns the AI allowance.
+//
+// What it does, in order of priority, at most one per tick:
+//   1. somebody said hello to the room and nobody answered → greet them
+//   2. the room had a conversation and it died down       → one icebreaker
+//      pairing two people who were just here
+//   3. people are talking and the room is small           → invite 1-3 people
+//      through the recruiter (same safety filters as !!recruit)
+// And it says NOTHING while:
+//   - the conversation is flowing on its own (that is "then it goes quiet")
+//   - any of our bots spoke in the last few minutes (no two hosts talking over
+//     each other, no bot answering a bot)
+
+const MIN = 60000;
+const DEF = Object.freeze({
+    flowWindow: 4 * MIN,       // "is it flowing?" looks this far back
+    flowLines: 4,              // ≥ this many human lines, from ≥2 people
+    botQuiet: 5 * MIN,         // after any of ours spoke, say nothing for this long
+    lullAfter: 3 * MIN,        // the room has been silent this long…
+    lullWindow: 20 * MIN,      // …after ≥2 people talked within this window
+    iceGap: 10 * MIN,          // between icebreakers in one room
+    icePerHour: 4,
+    greetWithin: 90 * 1000,    // a hello older than this is stale
+    greetGap: 3 * MIN,
+    activeWindow: 15 * MIN,    // recruiting only while people are talking
+    inviteGapMin: 6 * MIN,
+    inviteGapMax: 12 * MIN,
+    inviteMax: 3,
+    roomTarget: 25,            // stop inviting at this many humans present
+    aiPerHour: 6,
+    // Back seat: this many people with this many lines in the window means the
+    // room is carrying itself — no greetings, icebreakers, invites, anything.
+    seatWindow: 10 * MIN,
+    seatPeople: 3,
+    seatLines: 10,
+});
+
+const GREETING = /^(hi+|hey+|hello+|helo|hlo|hii+|yo+|sup|namaste|salam|good (morning|evening|night|afternoon)|anyone( here| there| alive)?|koi (hai|h)|kya haal)\b[\s\S]{0,30}$/i;
+
+const ICEBREAKERS = Object.freeze([
+    '{a}, {b} — settle something for the room: chai or coffee at 2am?',
+    'ok {a} and {b}, quick one: best film you watched this year?',
+    '{a}, {b} — which city would you move to tomorrow if money didn\'t matter?',
+    'genuine question for {a} and {b}: night owls or early birds?',
+    '{a} {b} — what song has been stuck in your head this week?',
+    'so {a}, {b}: if you could only eat one cuisine forever?',
+    '{a}, {b} — mountains or beach, and you have to defend it',
+    'random one for {a} and {b}: what\'s a small thing that made your day lately?',
+]);
+
+const GREETINGS = Object.freeze([
+    'hey {n}, pull up a chair',
+    'heyy {n} 👋 how\'s the night going?',
+    'hi {n}! good timing, the room was getting sleepy',
+    '{n}! welcome in, what brings you here tonight?',
+    'hey {n}, make yourself at home',
+]);
+
+const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length)];
+const fill = (t, vars) => t.replace(/\{(\w)\}/g, (m, k) => (vars[k] == null ? m : vars[k]));
+
+class Host {
+    /**
+     * @param {object} d
+     *   now(), rnd(), log(tag,msg)
+     *   say(chan, line)
+     *   lines(chan) → [{at, nick, msg}] recent room history, oldest first
+     *   isOurs(nick) → true for any of our bots (including ourselves)
+     *   humansIn(chan) → number of people present who are not our bots
+     *   canInvite(chan) → whether recruiting from this room makes sense
+     *   invite(n) → [{target, chan}] actually invited
+     *   ai(prompt) → Promise<string|null>   one short line, or null
+     *   aiOk() → the bot's own global AI rate gate
+     */
+    constructor(d, opts = {}) {
+        this.d = d;
+        this.o = { ...DEF, ...opts };
+        this.rooms = new Map();          // chanKey -> state
+        this.aiCalls = [];               // timestamps, across all rooms
+    }
+
+    _key(chan) { return String(chan || '').toLowerCase(); }
+    _now() { return this.d.now ? this.d.now() : Date.now(); }
+    _rnd() { return this.d.rnd ? this.d.rnd() : Math.random(); }
+
+    on(chan) {
+        const k = this._key(chan);
+        if (!this.rooms.has(k)) {
+            this.rooms.set(k, {
+                chan, since: this._now(), lastIce: 0, ice: [], lastGreet: 0,
+                greetFor: null, lastInvite: this._now(), inviteGap: this._gap(),
+                invited: 0, greeted: 0, icebreakers: 0, busy: false,
+            });
+        }
+        return this.rooms.get(k);
+    }
+    off(chan) { return this.rooms.delete(this._key(chan)); }
+    isOn(chan) { return this.rooms.has(this._key(chan)); }
+
+    status(chan) {
+        const s = this.rooms.get(this._key(chan));
+        if (!s) return 'Host mode is OFF here. !!host on to start.';
+        const mins = Math.round((this._now() - s.since) / MIN);
+        return `Host mode ON for ${mins}m — ${s.icebreakers} icebreakers, ${s.greeted} greetings, `
+            + `${s.invited} invited. Right now: ${this._mood(s.chan)}.`;
+    }
+
+    _gap() {
+        const { inviteGapMin: a, inviteGapMax: b } = this.o;
+        return a + Math.floor(this._rnd() * (b - a));
+    }
+
+    _humanLines(chan, within) {
+        const t = this._now();
+        return (this.d.lines(chan) || [])
+            .filter((e) => e && e.nick && t - e.at <= within && !this.d.isOurs(e.nick));
+    }
+
+    _oursSpokeWithin(chan, within) {
+        const t = this._now();
+        return (this.d.lines(chan) || []).some((e) => e && this.d.isOurs(e.nick) && t - e.at <= within);
+    }
+
+    _flowing(chan) {
+        const l = this._humanLines(chan, this.o.flowWindow);
+        return l.length >= this.o.flowLines && new Set(l.map((e) => e.nick.toLowerCase())).size >= 2;
+    }
+
+    /** Enough people are talking that the host has nothing to add. */
+    _backSeat(chan) {
+        const l = this._humanLines(chan, this.o.seatWindow);
+        return l.length >= this.o.seatLines
+            && new Set(l.map((e) => e.nick.toLowerCase())).size >= this.o.seatPeople;
+    }
+
+    _mood(chan) {
+        if (this._backSeat(chan)) return 'the room is busy — taking a back seat, not inviting either';
+        if (this._flowing(chan)) return 'chat is flowing, staying quiet';
+        if (this._oursSpokeWithin(chan, this.o.botQuiet)) return 'one of us spoke recently, waiting';
+        const recent = this._humanLines(chan, this.o.lullWindow);
+        if (!recent.length) return 'room is silent, waiting for someone to talk';
+        return 'watching for a lull';
+    }
+
+    /** Every line in a hosted room. Only notes greetings; never speaks. */
+    onLine(chan, nick, msg) {
+        const s = this.rooms.get(this._key(chan));
+        if (!s || !nick || this.d.isOurs(nick)) return;
+        if (!GREETING.test(String(msg || '').trim())) return;
+        const g = s.greetFor;
+        // "heyy megha" after megha's "hi" is somebody ANSWERING her, not a new
+        // hello to the room: the pending greeting is covered, nothing to add.
+        if (g && g.nick.toLowerCase() !== nick.toLowerCase()
+            && this._now() - g.at <= this.o.greetWithin) { s.greetFor = null; return; }
+        s.greetFor = { nick, at: this._now() };
+    }
+
+    /** Called once a minute. At most one action per room. */
+    tick() {
+        for (const s of this.rooms.values()) {
+            if (s.busy) continue;               // an AI line still on its way
+            try { this._tickRoom(s); } catch (e) { this.d.log('HOST', `tick ${s.chan}: ${e.message}`); }
+        }
+    }
+
+    _tickRoom(s) {
+        const t = this._now();
+        const chan = s.chan;
+        // Owner, 2026-11-28: "when ... there are enough people who are
+        // participating in convos then it can take back seat and let others
+        // talk". Nothing at all — it resumes by itself once the room slows.
+        if (this._backSeat(chan)) {
+            if (!s.seated) { s.seated = true; this.d.log('HOST', `${chan}: room is busy, taking a back seat`); }
+            return;
+        }
+        if (s.seated) { s.seated = false; this.d.log('HOST', `${chan}: room slowed down, hosting again`); }
+        const quiet = this._flowing(chan) || this._oursSpokeWithin(chan, this.o.botQuiet);
+
+        // 1. a hello nobody answered
+        const g = s.greetFor;
+        if (g && t - g.at > this.o.greetWithin) s.greetFor = null;
+        if (!quiet && s.greetFor && t - s.lastGreet >= this.o.greetGap) {
+            const answered = this._humanLines(chan, t - g.at)
+                .some((e) => e.at > g.at && e.nick.toLowerCase() !== g.nick.toLowerCase());
+            s.greetFor = null;
+            if (!answered) {
+                s.lastGreet = t;
+                s.greeted += 1;
+                this.d.say(chan, fill(pick(GREETINGS, () => this._rnd()), { n: g.nick }));
+                return;
+            }
+        }
+
+        // 2. a lull after a real conversation
+        if (!quiet) {
+            const recent = this._humanLines(chan, this.o.lullWindow);
+            const last = recent.length ? recent[recent.length - 1].at : 0;
+            const people = [...new Set(recent.map((e) => e.nick))];
+            s.ice = s.ice.filter((x) => t - x < 60 * MIN);
+            if (people.length >= 2 && last && t - last >= this.o.lullAfter
+                && t - s.lastIce >= this.o.iceGap && s.ice.length < this.o.icePerHour) {
+                this._icebreak(s, people.slice(-2), recent);
+                return;
+            }
+        }
+
+        // 3. invite while people are actually talking
+        const active = new Set(this._humanLines(chan, this.o.activeWindow).map((e) => e.nick.toLowerCase()));
+        if (active.size >= 2 && t - s.lastInvite >= s.inviteGap
+            && this.d.canInvite(chan) && this.d.humansIn(chan) < this.o.roomTarget) {
+            s.lastInvite = t;
+            s.inviteGap = this._gap();
+            const n = 1 + Math.floor(this._rnd() * this.o.inviteMax);
+            const sent = this.d.invite(n) || [];
+            s.invited += sent.length;
+            if (sent.length) this.d.log('HOST', `${chan}: invited ${sent.map((r) => r.target).join(', ')}`);
+        }
+    }
+
+    _aiAllowed() {
+        const t = this._now();
+        this.aiCalls = this.aiCalls.filter((x) => t - x < 60 * MIN);
+        if (this.aiCalls.length >= this.o.aiPerHour) return false;
+        if (this.d.aiOk && !this.d.aiOk()) return false;
+        this.aiCalls.push(t);
+        return true;
+    }
+
+    _icebreak(s, pair, recent) {
+        const t = this._now();
+        s.lastIce = t;
+        s.ice.push(t);
+        s.icebreakers += 1;
+        const [a, b] = pair;
+        const canned = () => fill(pick(ICEBREAKERS, () => this._rnd()), { a, b });
+        if (!this.d.ai || !this._aiAllowed()) { this.d.say(s.chan, canned()); return; }
+        const talk = recent.slice(-8).map((e) => `${e.nick}: ${String(e.msg).slice(0, 140)}`).join('\n');
+        const prompt = `The room went quiet. ${a} and ${b} were both here just now. Recent lines:\n${talk}\n\n`
+            + `Say ONE short, casual line that gets ${a} and ${b} talking to EACH OTHER — a light question `
+            + 'or a playful observation connecting something either of them said. Name both of them. '
+            + 'Under 20 words. No greeting, no explanation.';
+        s.busy = true;
+        Promise.resolve(this.d.ai(prompt))
+            .then((line) => {
+                const ok = line && line.includes(a) && line.includes(b);
+                this.d.say(s.chan, ok ? line : canned());
+            })
+            .catch(() => this.d.say(s.chan, canned()))
+            .finally(() => { s.busy = false; });
+    }
+}
+
+module.exports = { Host, HOST_DEFAULTS: DEF, GREETING, ICEBREAKERS, GREETINGS };

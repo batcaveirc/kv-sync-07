@@ -631,8 +631,10 @@ class Recruiter {
      * the bot cannot even enter — #allindiachat.com bans it, so it yields zero
      * every time — silently ate a third of all attempts.
      */
-    inviteOne() {
-        if (!this.enabled) return null;
+    inviteOne(force = false) {
+        // force: host mode invites on its own schedule even while !!recruit is
+        // off. Every eligibility filter below still applies.
+        if (!this.enabled && !force) return null;
         // usableChannels() skips banned/excluded rooms, so we don't burn an
         // iteration on a room we can't even enter.
         const order = this.usableChannels().slice().sort(() => Math.random() - 0.5);
@@ -662,10 +664,10 @@ class Recruiter {
      *
      * @param {number} [n] how many to send; defaults to RECRUIT_PER_ROUND
      */
-    inviteRound(n = PER_ROUND) {
+    inviteRound(n = PER_ROUND, force = false) {
         const sent = [];
         for (let i = 0; i < n; i++) {
-            const r = this.inviteOne();
+            const r = this.inviteOne(force);
             if (!r) break;                      // nobody left anywhere
             sent.push(r);
         }

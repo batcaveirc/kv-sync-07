@@ -20,6 +20,7 @@ const { Attendance, verifyReport } = require('./attendance');
 const { transcript, needsName, typingDelay, deRobot, isRepeat,
         finalizeReply, asksForLong, WITTY_DECLINES } = require('./voice');
 const { AiQuota, overuseLine } = require('./aiquota');
+const { Host } = require('./host');
 // Per-person AI allowance; the owner is exempt. One person asking question
 // after question can empty the shared daily budget that moderation also uses.
 const aiQuota = new AiQuota({
@@ -1287,6 +1288,26 @@ const recruiter = new Recruiter(bot, {
     // recruiter was treating them as four separate people to invite.
     altsOf: (n) => altsOf(n),
 });
+// ── Host mode (!!host) ─────────────────────────────────────────────────────
+// Built here, after the recruiter, and driven by one 60s timer. Every line it
+// says goes through say() → the paced queue; its AI calls go through the
+// proactive path and the global aiRateOk() gate, capped again inside Host.
+const host = new Host({
+    log: (tag, m) => log(tag, m),
+    say: (c, line) => { say(c, line); rememberSaid2(c, currentNick, line); },
+    lines: (c) => recentSaid.get(chanKey(c)) || [],
+    isOurs: (n) => String(n).toLowerCase() === String(currentNick).toLowerCase() || isOneOfOurs(n),
+    humansIn: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)).length,
+    canInvite: (c) => chanKey(c) === chanKey(config.channels[0] || '') && recruiter.usableChannels().length > 0,
+    invite: (n) => recruiter.inviteRound(n, true),
+    ai: (prompt) => generateProactiveLine(prompt),
+    aiOk: () => aiRateOk(),
+}, {
+    roomTarget: Number(process.env.HOST_ROOM_TARGET) || 25,
+    aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 6,
+});
+for (const r of String(process.env.HOST_ROOMS || '').split(',').map((x) => x.trim()).filter(Boolean)) host.on(r);
+setInterval(() => { if (ready) host.tick(); }, 60000).unref?.();
 fun.enabled = onOff(process.env.FUN_ON || 'on');
 // Master moderation switch, independent of the game.
 let modEnabled = onOff(process.env.MOD_ENABLED || 'on');
@@ -5725,6 +5746,7 @@ function handleCommand(chan, nick, message) {
                 reply('\x02Room\x02: !!moderate · !!active · !!mod · !!door · !!letin · !!autovoice · '
                     + '!!history · !!fun · !!topic · !!announce · !!mass kick|ban|voice|devoice');
                 reply('\x02Bot\x02: !!join|!!part #room · !!rooms · !!access · !!aicheck · '
+                    + '!!host on|off|status (host the room: icebreakers, greetings, invites) · '
                     + '!!recruit on|off|now|all · !!hopup [now] (invite registered regulars to the closed room) · '
                     + '!!badword · !!strict · !!linkfilter · !!raidguard · '
                     + '!!sentient · !!nick now|back|status · '
@@ -6459,6 +6481,27 @@ function handleCommand(chan, nick, message) {
             } else {
                 reply(`${chan} is ${moderatedRooms.has(ch) ? 'MODERATED (voice ladder)' : 'open'}. `
                     + '!!moderate on|off');
+            }
+            break;
+        }
+        case 'host': {
+            // !!host on|off|status — host this room: greet, break lulls, invite
+            // while people talk, stay quiet while the chat flows. See host.js.
+            if (!admin) { reply('Access denied.'); break; }
+            if (!homeChannels.has(chanKey(chan))) { reply('Host mode runs in my home rooms only.'); break; }
+            const sub = (args[0] || 'status').toLowerCase();
+            if (sub === 'on') {
+                host.on(chan);
+                reply(`Host mode ON in ${chan}. I greet newcomers, nudge quiet moments with an icebreaker, `
+                    + 'invite a few people while the room is talking, and go quiet when the chat flows. '
+                    + '!!host off to stop.');
+                log('HOST', `${nick} turned host mode on in ${chan}`);
+            } else if (sub === 'off') {
+                host.off(chan);
+                reply(`Host mode OFF in ${chan}.`);
+                log('HOST', `${nick} turned host mode off in ${chan}`);
+            } else {
+                reply(host.status(chan));
             }
             break;
         }
@@ -8455,6 +8498,7 @@ function handleLine(line) {
         // room. Then addressing the bot by name still gets an AI reply, but
         // moderation and other autonomous paths remain OFF (handled by each
         // path's own isSpeakerHere check below).
+        if (isSpeakerHere) host.onLine(tgt, nick, msg);
         if (!isSpeakerHere) {
             if (isAiEnabled(tgt) && addressedToUs(msg)) {
                 const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
