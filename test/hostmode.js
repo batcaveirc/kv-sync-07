@@ -113,6 +113,17 @@ function world(opts = {}) {
     await w.tick();
     c('and resumes by itself once the room slows', w.said.length === 1, JSON.stringify(w.said));
 
+
+    console.log('\n— the first batch does not wait —');
+    w = world(); w.host.on('#batcave');
+    w.talk('megha', 'x', 60000); w.talk('pinto', 'y', 30000);
+    w.lines.push({ at: w.t - 20000, nick: 'megha', msg: 'z' }, { at: w.t - 10000, nick: 'pinto', msg: 'w' });
+    await w.tick();
+    c('a batch goes out on the first tick after !!host on', w.invites.length === 15, `invited ${w.invites.length}`);
+    c('status explains the invite state', /Invites: next batch of 15 in ~\d+m/.test(w.host.status('#batcave')), w.host.status('#batcave'));
+    w = world(); w.host.on('#batcave'); w.humans = 30;
+    c('and says plainly when the room is too full', /room already has 30 people/.test(w.host.status('#batcave')), w.host.status('#batcave'));
+
     console.log('\n— load —');
     w = world({ aiPerHour: 2 }); w.host.on('#batcave');
     for (let i = 0; i < 6; i++) {

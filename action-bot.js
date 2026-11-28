@@ -6547,12 +6547,18 @@ function handleCommand(chan, nick, message) {
             if (!homeChannels.has(chanKey(chan))) { reply('Host mode runs in my home rooms only.'); break; }
             const sub = (args[0] || 'status').toLowerCase();
             if (sub === 'on') {
-                host.on(chan);
+                const st = host.on(chan);
+                st.ownerOn = st.ownerOn || owner;     // a mod's !!host on does not unlock the owner's
                 reply(`Host mode ON in ${chan}. I greet newcomers, nudge quiet moments with an icebreaker, `
                     + 'invite a few people while the room is talking, and go quiet when the chat flows. '
                     + '!!host off to stop.');
                 log('HOST', `${nick} turned host mode on in ${chan}`);
             } else if (sub === 'off') {
+                if (host.lockedByOwner(chan) && !owner) {
+                    reply('The owner switched host mode on here, so only the owner can switch it off.');
+                    log('HOST', `${nick} tried !!host off in ${chan} — refused, owner set it`);
+                    break;
+                }
                 host.off(chan);
                 reply(`Host mode OFF in ${chan}.`);
                 log('HOST', `${nick} turned host mode off in ${chan}`);

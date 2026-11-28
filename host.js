@@ -100,13 +100,17 @@ class Host {
         if (!this.rooms.has(k)) {
             this.rooms.set(k, {
                 chan, since: this._now(), lastIce: 0, ice: [], lastGreet: 0,
-                greetFor: null, lastInvite: this._now(), inviteGap: this._gap(),
+                // lastInvite 0: the first batch may go out on the first tick, not
+                // 6-12 minutes after !!host on (owner: "its not inviting users?").
+                greetFor: null, lastInvite: 0, inviteGap: this._gap(),
                 invited: 0, greeted: 0, icebreakers: 0, busy: false,
             });
         }
         return this.rooms.get(k);
     }
     off(chan) { return this.rooms.delete(this._key(chan)); }
+    /** Who switched it on, so a lower rank cannot undo the owner's choice. */
+    lockedByOwner(chan) { const s = this.rooms.get(this._key(chan)); return Boolean(s && s.ownerOn); }
     isOn(chan) { return this.rooms.has(this._key(chan)); }
 
     status(chan) {
@@ -114,7 +118,20 @@ class Host {
         if (!s) return 'Host mode is OFF here. !!host on to start.';
         const mins = Math.round((this._now() - s.since) / MIN);
         return `Host mode ON for ${mins}m — ${s.icebreakers} icebreakers, ${s.greeted} greetings, `
-            + `${s.invited} invited. Right now: ${this._mood(s.chan)}.`;
+            + `${s.invited} invited. Right now: ${this._mood(s.chan)}. Invites: ${this._inviteWhy(s)}.`;
+    }
+
+    /** Why the next batch is or is not going out — said plainly, never silent. */
+    _inviteWhy(s) {
+        if (this._backSeat(s.chan)) return 'paused while the room is busy';
+        if (!this.d.canInvite(s.chan)) return 'cannot see any recruit room (none set, or banned from all)';
+        const humans = this.d.humansIn(s.chan);
+        if (humans >= this.o.roomTarget) return `room already has ${humans} people (target ${this.o.roomTarget})`;
+        const talking = new Set(this._humanLines(s.chan, this.o.activeWindow).map((e) => e.nick.toLowerCase())).size;
+        if (talking < 2) return `waiting for 2+ people to talk (${talking} in the last 15m)`;
+        const wait = s.lastInvite + s.inviteGap - this._now();
+        if (wait > 0) return `next batch of ${this.o.inviteBatch} in ~${Math.ceil(wait / MIN)}m`;
+        return `batch of ${this.o.inviteBatch} due on the next tick`;
     }
 
     _gap() {

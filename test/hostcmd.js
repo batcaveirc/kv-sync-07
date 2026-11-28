@@ -9,7 +9,7 @@ const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf
       if (/^PING/.test(l)) s.write('PONG :x\r\n');
       if (/^JOIN (\S+)/.test(l)) setTimeout(() => s.write(`:Dracula!b@h JOIN :${l.match(/^JOIN (\S+)/)[1]}\r\n`), 20);
       if (/^NAMES (\S+)/.test(l)) { const c = l.match(/^NAMES (\S+)/)[1];
-        s.write(`:f 353 Dracula = ${c} :@Dracula @boss megha\r\n:f 366 Dracula ${c} :End\r\n`); }
+        s.write(`:f 353 Dracula = ${c} :@Dracula @boss @lucifer megha\r\n:f 366 Dracula ${c} :End\r\n`); }
       if (/^WHO (\S+)/.test(l)) s.write(`:f 315 Dracula ${l.match(/^WHO (\S+)/)[1]} :End\r\n`);
     } });
 });
@@ -26,7 +26,12 @@ srv.listen(0, '127.0.0.1', async () => {
   await wait(6000);
   c('"!!Host on" switches it on', /Host mode ON/.test(await cmd('boss', '!!Host on')));
   c('"!!host status" reports it', /Host mode ON for/.test(await cmd('boss', '!!host status')));
-  c('"!!HOST OFF" switches it off', /Host mode OFF/.test(await cmd('boss', '!!HOST OFF')));
+  c('status says why invites are or are not going out', /Invites: /.test(await cmd('boss', '!!host status')));
+  c('a channel mod cannot switch off what the owner switched on',
+    /only the owner can switch it off/.test(await cmd('lucifer', '!!host off')));
+  c('"!!HOST OFF" from the owner switches it off', /Host mode OFF/.test(await cmd('boss', '!!HOST OFF')));
+  c('a mod can switch it on and off when the owner did not', /Host mode ON/.test(await cmd('lucifer', '!!host on'))
+    && /Host mode OFF/.test(await cmd('lucifer', '!!host off')));
   c('a non-mod is refused', /Access denied/.test(await cmd('megha', '!!host on')));
   c('and it is listed in !!help', /!!host on\|off\|status/.test(require('fs').readFileSync(__dirname + '/../action-bot.js', 'utf8')));
   if (f) console.log(log.slice(-800));
