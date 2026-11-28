@@ -37,7 +37,7 @@ const DEF = Object.freeze({
     activeWindow: 15 * MIN,    // recruiting only while people are talking
     inviteGapMin: 6 * MIN,
     inviteGapMax: 12 * MIN,
-    inviteMax: 3,
+    inviteBatch: 15,           // owner: "at least 15 ppl"; the send queue paces them
     roomTarget: 25,            // stop inviting at this many humans present
     aiPerHour: 6,
     // Back seat: this many people with this many lines in the window means the
@@ -222,8 +222,8 @@ class Host {
             && this.d.canInvite(chan) && this.d.humansIn(chan) < this.o.roomTarget) {
             s.lastInvite = t;
             s.inviteGap = this._gap();
-            const n = 1 + Math.floor(this._rnd() * this.o.inviteMax);
-            const sent = this.d.invite(n) || [];
+            const n = this.o.inviteBatch;
+            const sent = this.d.invite(n, chan) || [];
             s.invited += sent.length;
             if (sent.length) this.d.log('HOST', `${chan}: invited ${sent.map((r) => r.target).join(', ')}`);
         }

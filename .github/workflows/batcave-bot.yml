@@ -422,6 +422,17 @@ jobs:
           RECRUIT_TARGET: ${{ secrets.RECRUIT_TARGET || 'feminine' }}
           RECRUIT_REASK_DAYS: ${{ secrets.RECRUIT_REASK_DAYS || '21' }}
           RECRUIT_ON: ${{ secrets.RECRUIT_ON || 'off' }}
+          # !!host — rooms to host from startup (blank: off until !!host on), and
+          # what the room sees when someone is punished: 'roast' (default, the
+          # reason goes privately to mods) or 'reasons' (the old [MOD] lines).
+          HOST_ROOMS: ${{ secrets.HOST_ROOMS || '' }}
+          HOST_ROOM_TARGET: ${{ secrets.HOST_ROOM_TARGET || '25' }}
+          HOST_AI_PER_HOUR: ${{ secrets.HOST_AI_PER_HOUR || '6' }}
+          HOST_INVITE_BATCH: ${{ secrets.HOST_INVITE_BATCH || '15' }}
+          MOD_PUBLIC: ${{ secrets.MOD_PUBLIC || 'roast' }}
+          # The owner's own words to an offender, one per line (or | separated).
+          # {nick} and {outcome} are filled in. Blank: the plain verdict notice.
+          ATTACKER_NOTICES: ${{ secrets.ATTACKER_NOTICES }}
           # Long, random gaps. A metronome is what a bot looks like; these
           # numbers are what keep it looking like a person being friendly.
           # The first attempt after startup. Short on purpose: the host

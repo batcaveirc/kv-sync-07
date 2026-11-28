@@ -67,7 +67,12 @@ srv.listen(0,'127.0.0.1', async() => {
  check('first offence takes the VOICE, not the room',
        sent(/^MODE #batcave -v joker$/) && !sent(/^KICK #batcave joker/),
        out.filter(l=>/MODE|KICK/.test(l)).join(' | '));
- check('and says when it comes back', sent(/Voice back in 1m/),
+ // CHANGED ON PURPOSE 2026-11-28 (owner): the room no longer sees reasons or
+// outcomes — it gets a roast. "Comes back"/"banned (mask)" now go to the
+// offender's notice and to the mods privately, so that is where we look.
+check('and tells THEM when it comes back, privately', sent(/^NOTICE joker :.*voice is back in 1m/i),
+       out.filter(l=>/NOTICE joker/.test(l)).join(' | '));
+check('without telling the room why', !sent(/^PRIVMSG #batcave :.*(\[MOD\]|Voice back)/),
        out.filter(l=>/PRIVMSG #batcave/.test(l)).join(' | '));
 
  // A STRANGER's quota is one devoice. The second offence is the kick: an

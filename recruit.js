@@ -83,7 +83,7 @@ const DEFAULT_HINTS = [
     'roshni', 'sadhna', 'sarita', 'savita', 'shanti', 'sheetal', 'shobha',
     'sudha', 'sushma', 'urmila', 'vaishali', 'vinita', 'aisha', 'ayesha',
     'farah', 'fatima', 'nazia', 'rukhsar', 'sadia', 'saira', 'shabnam',
-    'zoya', 'noor', 'mehak', 'anushka', 'alia', 'kareena', 'katrina',,
+    'zoya', 'noor', 'mehak', 'anushka', 'alia', 'kareena', 'katrina',
     // Curated, not mined. Auto-learning these from the room produced
     // "teen", "young", "busty" and "camgirlpaid" — a list learned from
     // live traffic poisons itself, so candidates get read by a human.
@@ -108,7 +108,7 @@ const DEFAULT_HINTS = [
     'shivani', 'shraddha', 'shreya', 'sonali', 'stuti', 'suhana',
     'sujata', 'supriya', 'surbhi', 'tanisha', 'tanushree', 'tanvi',
     'tara', 'tulika', 'uma', 'urvashi', 'vani', 'vishakha',
-    'yashika', 'zainab',,
+    'yashika', 'zainab',
     'anshu', 'anushree', 'anvi', 'arya', 'bhoomi', 'chanchal',
     'charu', 'daksha', 'damayanti', 'darshana', 'eshita', 'gargi',
     'gitanjali', 'ishwari', 'jaanvi', 'janvi', 'jiya', 'kajol',
@@ -119,7 +119,7 @@ const DEFAULT_HINTS = [
     'rashi', 'riddhi', 'roopa', 'rubi', 'ruby', 'saloni',
     'samruddhi', 'sanya', 'shreeya', 'simmi', 'sneh', 'sonu',
     'sweta', 'tanmayi', 'trupti', 'urja', 'vaidehi', 'vasudha',
-    'vidhi', 'vinaya', 'vrinda', 'yamuna',,
+    'vidhi', 'vinaya', 'vrinda', 'yamuna',
     'alishba', 'alka', 'ambika', 'amrit', 'anamika', 'anandi',
     'anaya', 'anisa', 'anju', 'ankeeta', 'annu', 'anshita',
     'apeksha', 'archita', 'arshi', 'arti', 'asfiya', 'asma',
@@ -460,8 +460,9 @@ class Recruiter {
             // Never an operator. Being invited by a bot reads as spam to the
             // people most able to act on it, and that is how a bot gets banned.
             if (/[~&@%]/.test(this.deps.prefixOf(chan, nick))) continue;
-            // Already home.
-            if (this.deps.membersOf(this.deps.homeChannel).some(
+            // Already home (or already in the room host mode is inviting into).
+            const dest = opts.into || this.deps.homeChannel;
+            if (this.deps.membersOf(dest).some(
                 (m) => m.toLowerCase() === n)) continue;
             // The SAFETY filter (underage, solicitation) is NEVER skipped.
             if (this.unwelcome(nick)) continue;
@@ -631,7 +632,7 @@ class Recruiter {
      * the bot cannot even enter — #allindiachat.com bans it, so it yields zero
      * every time — silently ate a third of all attempts.
      */
-    inviteOne(force = false) {
+    inviteOne(force = false, into = null) {
         // force: host mode invites on its own schedule even while !!recruit is
         // off. Every eligibility filter below still applies.
         if (!this.enabled && !force) return null;
@@ -639,11 +640,12 @@ class Recruiter {
         // iteration on a room we can't even enter.
         const order = this.usableChannels().slice().sort(() => Math.random() - 0.5);
         for (const chan of order) {
-            const who = this.eligible(chan);
+            const who = this.eligible(chan, { into });
             if (!who.length) continue;
             const target = pick(who);
             this.invited.set(target.toLowerCase(), Date.now());
-            this.bot.send(`INVITE ${target} ${this.deps.homeChannel}`);
+            // `into`: host mode invites into the room it is hosting.
+            this.bot.send(`INVITE ${target} ${into || this.deps.homeChannel}`);
             // An INVITE is delivered privately to the person invited, so from
             // inside the home channel a working recruiter and a broken one look
             // exactly alike. Keep the last few so !!recruit can show its work.
@@ -664,10 +666,10 @@ class Recruiter {
      *
      * @param {number} [n] how many to send; defaults to RECRUIT_PER_ROUND
      */
-    inviteRound(n = PER_ROUND, force = false) {
+    inviteRound(n = PER_ROUND, force = false, into = null) {
         const sent = [];
         for (let i = 0; i < n; i++) {
-            const r = this.inviteOne(force);
+            const r = this.inviteOne(force, into);
             if (!r) break;                      // nobody left anywhere
             sent.push(r);
         }
@@ -821,4 +823,13 @@ class Discovery {
     }
 }
 
-module.exports = { Discovery, Recruiter };
+// The nick rules as plain data, so Andromeda (Python) applies exactly the same
+// feminine/unwelcome judgement: scripts/export-nickrules.js writes them to JSON.
+const NICK_RULES = {
+    hints: DEFAULT_HINTS, unwelcome: UNWELCOME, solicit: [...SOLICIT], solicitSuffix: SOLICIT_SUFFIX,
+    subject: [...SUBJECT], offer: [...OFFER], never: [...NEVER],
+    femWord: FEM_WORD.source, femAge: FEM_AGE.source, femMark: FEM_MARK.source,
+    underageTeen: UNDERAGE_TEEN.source, underageSingle: UNDERAGE_SINGLE.source,
+};
+
+module.exports = { Discovery, Recruiter, NICK_RULES };

@@ -39,8 +39,11 @@ srv.listen(0,'127.0.0.1', async () => {
   const kicked = out.some(l=>/^KICK #batcave joker/.test(l));
   c('they are eventually removed', kicked, out.filter(l=>/KICK|MODE/.test(l)).join(' | ')||'(nothing)');
   if (kicked) {
-    c('and the room is told they can COME BACK', said(/can rejoin/), 
-      out.filter(l=>/PRIVMSG #batcave/.test(l)).map(plain).join(' | '));
+// CHANGED ON PURPOSE 2026-11-28 (owner): the room no longer sees reasons or
+// outcomes — it gets a roast. "Comes back"/"banned (mask)" now go to the
+// offender's notice and to the mods privately, so that is where we look.
+    c('and THEY are told they can come back', out.some(l=>/^NOTICE joker :.*can rejoin/i.test(plain(l))),
+      out.filter(l=>/NOTICE joker/.test(l)).map(plain).join(' | '));
     c('not that they were banished', !said(/joker banished/),
       'a kick announced as a ban is why a regular left over somebody who could have walked back in');
   }
@@ -55,8 +58,11 @@ srv.listen(0,'127.0.0.1', async () => {
     out.filter(l=>/MODE|KICK/.test(l)).join(' | ')||'(nothing)');
   // A ban announces itself as "banned (<mask>)", a kick as "removed … can
   // rejoin". Different words for different things is the whole point.
-  c('and THAT is called banned, with the mask', said(/troll banned \(/),
-    out.filter(l=>/PRIVMSG #batcave/.test(l)).map(plain).join(' | ')||'(nothing)');
+  c('and THAT is reported to the mods as banned, with the mask',
+    out.some(l=>/^NOTICE boss :.*banned \(/.test(plain(l))),
+    out.filter(l=>/NOTICE boss/.test(l)).map(plain).join(' | ')||'(nothing)');
+  c('while the room sees no mask or reason', !said(/banned \(|\[MOD\]/),
+    out.filter(l=>/PRIVMSG #batcave/.test(l)).map(plain).join(' | '));
 
   try{bot.kill('SIGKILL');}catch(e){}
   console.log(f?`\n${f} FAILED`:'\nALL PASS');

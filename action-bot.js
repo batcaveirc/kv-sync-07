@@ -1298,13 +1298,15 @@ const host = new Host({
     lines: (c) => recentSaid.get(chanKey(c)) || [],
     isOurs: (n) => String(n).toLowerCase() === String(currentNick).toLowerCase() || isOneOfOurs(n),
     humansIn: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)).length,
-    canInvite: (c) => chanKey(c) === chanKey(config.channels[0] || '') && recruiter.usableChannels().length > 0,
-    invite: (n) => recruiter.inviteRound(n, true),
+    // Same recruit rooms and filters as !!recruit, invited INTO the hosted room.
+    canInvite: () => recruiter.usableChannels().length > 0,
+    invite: (n, c) => recruiter.inviteRound(n, true, c),
     ai: (prompt) => generateProactiveLine(prompt),
     aiOk: () => aiRateOk(),
 }, {
     roomTarget: Number(process.env.HOST_ROOM_TARGET) || 25,
     aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 6,
+    inviteBatch: Number(process.env.HOST_INVITE_BATCH) || 15,
 });
 for (const r of String(process.env.HOST_ROOMS || '').split(',').map((x) => x.trim()).filter(Boolean)) host.on(r);
 setInterval(() => { if (ready) host.tick(); }, 60000).unref?.();
@@ -1377,7 +1379,8 @@ function armAI(why, chan) {
         notice(m, `\x0304[MOD]\x03 ${why} — AI moderation armed for `
             + `\x02${ARM_MINUTES}m\x02, then back to cool. \x02!!active off\x02 to stop it now.`);
     }
-    if (chan) say(chan, '\x0304[MOD]\x03 That crossed the line. Watching closely for a while. 🦇');
+    // The mods were told above. The room is told only in the old 'reasons' mode.
+    if (chan && publicReasons()) say(chan, '\x0304[MOD]\x03 That crossed the line. Watching closely for a while. 🦇');
 }
 // No auto-moderation inside a running game: nobody should be kicked mid-round
 // for a word, and a compartment filling up is not a raid.
@@ -2883,7 +2886,8 @@ function warnUser(chan, nick, reason) {
         if (tier === 'trusted' || tier === 'mod' || tier === 'staff') {
             const n = (warns.get(k) || 0) + 1;
             warns.set(k, n);
-            say(chan, `\x0308[MOD]\x03 ${nick} — ${reason}. (warning ${n}, no action taken)`);
+            if (publicReasons()) say(chan, `\x0308[MOD]\x03 ${nick} — ${reason}. (warning ${n}, no action taken)`);
+            else { notice(nick, `\x0308[MOD]\x03 heads up — ${reason}. (warning ${n}, nothing done)`); modReport(chan, nick, `warned (trusted, ${n})`, reason); }
             return;
         }
         const quota = moderatedQuotaFor(tier);
@@ -2896,8 +2900,14 @@ function warnUser(chan, nick, reason) {
             const key = `${chanKey(chan)}|${k}`;
             serving.set(key, Date.now() + devoiceMinutes * 60000);
             send(`MODE ${chan} -v ${nick}`);
-            say(chan, `\x0304[MOD]\x03 ${nick} — ${reason}. Voice back in ${devoiceMinutes}m. `
-                + `(${n}/${quota})`);
+            if (publicReasons()) {
+                say(chan, `\x0304[MOD]\x03 ${nick} — ${reason}. Voice back in ${devoiceMinutes}m. `
+                    + `(${n}/${quota})`);
+            } else {
+                roastInRoom(chan, nick, reason);
+                verdictNotice(nick, reason, `Your voice is back in ${devoiceMinutes}m.`);
+                modReport(chan, nick, `de-voiced ${devoiceMinutes}m (${n}/${quota})`, reason);
+            }
             setTimeout(() => {
                 serving.delete(key);
                 const here = members.get(chanKey(chan));
@@ -2924,7 +2934,8 @@ function warnUser(chan, nick, reason) {
         if (config.kickUnregistered) {
             kickUser(chan, nick, `${reason} — unregistered guests get no warnings`);
         } else {
-            say(chan, `\x0304[MOD]\x03 ${nick}: ${reason}. Register your nick to earn some leeway.`);
+            if (publicReasons()) say(chan, `\x0304[MOD]\x03 ${nick}: ${reason}. Register your nick to earn some leeway.`);
+            else { notice(nick, `\x0304[MOD]\x03 ${reason}. Register your nick to earn some leeway.`); modReport(chan, nick, 'warned (unregistered)', reason); }
         }
         return;
     }
@@ -2939,7 +2950,8 @@ function warnUser(chan, nick, reason) {
             kickUser(chan, nick, `${quota} strike${quota > 1 ? 's' : ''} — ${reason}`);
         }
     } else {
-        say(chan, `\x0304[MOD]\x03 ${nick} warned (${n}/${quota}) — ${reason}.`);
+        if (publicReasons()) say(chan, `\x0304[MOD]\x03 ${nick} warned (${n}/${quota}) — ${reason}.`);
+        else { notice(nick, `\x0304[MOD]\x03 warning ${n}/${quota} — ${reason}.`); modReport(chan, nick, `warned (${n}/${quota})`, reason); }
     }
 }
 // A pasted wall of text arrives as several PRIVMSGs, and each one trips the
@@ -2988,7 +3000,8 @@ function quietUser(chan, nick, mins, reason) {
     const uh = hostOf.get(nick.toLowerCase());
     const mask = uh ? `*!*@${uh.split('@')[1]}` : `${nick}!*@*`;
     send(`MODE ${chan} +q ${mask}`);
-    say(chan, `\x0304[MOD]\x03 ${nick} muted ${mins}m — ${reason}. Still here, just quiet.`);
+    if (publicReasons()) say(chan, `\x0304[MOD]\x03 ${nick} muted ${mins}m — ${reason}. Still here, just quiet.`);
+    else { roastInRoom(chan, nick, reason); verdictNotice(nick, reason, `You are muted for ${mins}m.`); modReport(chan, nick, `muted ${mins}m`, reason); }
     quietUntil.set(`${chanKey(chan)}|${nick.toLowerCase()}`, Date.now() + mins * 60000);
     setTimeout(() => {
         send(`MODE ${chan} -q ${mask}`);
@@ -3864,7 +3877,8 @@ function kickUser(chan, nick, reason, fromAI = false) {
     // concluded the bot had banned their friend and took them to a different
     // room over it. The person kicked cannot see this line at all, so it is
     // written for the people who stayed.
-    say(chan, `\x0304[MOD]\x03 ${nick} removed — ${reason}. They can rejoin. 🦇`);
+    if (publicReasons()) say(chan, `\x0304[MOD]\x03 ${nick} removed — ${reason}. They can rejoin. 🦇`);
+    else modReport(chan, nick, 'kicked', reason);
 }
 
 // A "nick!*@*" ban stops nobody — they rejoin under any other nick two seconds
@@ -3910,7 +3924,48 @@ function banMask(nick, wide) {
  * them, and how it ends. That is what actually lands on somebody who came in
  * to get a reaction — they get a verdict instead, and nothing to quote.
  */
+// ── What each audience hears when someone is punished (owner, 2026-11-28) ─
+// "normal users shouldnt see all the reasons and extra messages when attacker
+// or abusers are kicked .... instead they get notices and the bot makes funny
+// jokes or roast them publically".
+//   the room     → a roast (retort.js pools), never the reason
+//   the offender → the owner's own words from ATTACKER_NOTICES, else the plain verdict
+//   the mods     → the real reason, privately, so a removal can be checked
+// MOD_PUBLIC=reasons restores the old public "[MOD] nick — reason" lines.
+const MOD_PUBLIC = String(process.env.MOD_PUBLIC || 'roast').trim().toLowerCase();
+const ATTACKER_NOTICES = String(process.env.ATTACKER_NOTICES || '')
+    .split(/\r?\n|\|/).map((x) => x.trim()).filter(Boolean);
+if (!ATTACKER_NOTICES.length) log('INFO', 'ATTACKER_NOTICES not set — offenders get the plain verdict notice.');
+let modReportTimes = [];
+
+/** True when the room should see the reason (the old behaviour). */
+function publicReasons() { return MOD_PUBLIC === 'reasons'; }
+
+/** The reason, privately, to the moderators present. Capped at 6 a minute. */
+function modReport(chan, nick, what, reason) {
+    log('MOD', `${what} ${nick} in ${chan} — ${reason}`);
+    const t = Date.now();
+    modReportTimes = modReportTimes.filter((x) => t - x < 60000);
+    if (modReportTimes.length >= 6) return;
+    modReportTimes.push(t);
+    for (const m of channelMods()) {
+        if (m.toLowerCase() === nick.toLowerCase()) continue;
+        notice(m, `\x0304[MOD]\x03 ${what} \x02${nick}\x02 in ${chan} — ${reason}`);
+    }
+}
+
+/** A public roast in place of the [MOD] line, if retort.js has one for them. */
+function roastInRoom(chan, nick, reason) {
+    const line = retort.lineFor(nick, reason, tierOf(chan, nick));
+    if (line) say(chan, `${nick}: ${line}`);
+}
+
 function verdictNotice(nick, reason, outcome) {
+    if (ATTACKER_NOTICES.length) {
+        const pick = ATTACKER_NOTICES[Math.floor(Math.random() * ATTACKER_NOTICES.length)];
+        notice(nick, pick.split('{nick}').join(nick).split('{outcome}').join(outcome));
+        return;
+    }
     notice(nick, `\x0304[BATCAVE]\x03 ${reason}. ${outcome}`);
     notice(nick, 'This was not a warning about tone. It was the line, and you were '
         + 'on the wrong side of it. The room is still here when you are ready to be civil. 🦇');
@@ -3964,7 +4019,8 @@ function banUser(chan, nick, reason) {
     retortBefore(chan, nick, reason);
     send(`MODE ${chan} +b ${mask}`);
     send(`KICK ${chan} ${nick} :${reason}`);
-    say(chan, `\x0304[MOD]\x03 ${nick} banned (${mask}) — ${reason}. 🦇`);
+    if (publicReasons()) say(chan, `\x0304[MOD]\x03 ${nick} banned (${mask}) — ${reason}. 🦇`);
+    else modReport(chan, nick, `banned (${mask})`, reason);
 }
 
 // Ops handling. We do NOT refuse an action just because our own bookkeeping
