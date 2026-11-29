@@ -21,6 +21,8 @@ const { transcript, needsName, typingDelay, deRobot, isRepeat,
         finalizeReply, asksForLong, WITTY_DECLINES } = require('./voice');
 const { AiQuota, overuseLine } = require('./aiquota');
 const { Host } = require('./host');
+const { style: styleLine } = require('./style');
+const dailyTopicLib = require('./topic');
 // Per-person AI allowance; the owner is exempt. One person asking question
 // after question can empty the shared daily budget that moderation also uses.
 const aiQuota = new AiQuota({
@@ -1288,13 +1290,53 @@ const recruiter = new Recruiter(bot, {
     // recruiter was treating them as four separate people to invite.
     altsOf: (n) => altsOf(n),
 });
+// ── The daily topic (topic.js) ─────────────────────────────────────────────
+// Once a day, after DAILY_TOPIC_HOUR IST, in the main room only. Never when the
+// topic is already today's (a restart), never over a topic a person set today,
+// and if it does not stick (ChanServ TOPICLOCK) it gives up for the day.
+const STYLE_LINES = !/^(0|off|no|false)$/i.test(process.env.STYLE_LINES || 'on');
+const DAILY_TOPIC = !/^(0|off|no|false)$/i.test(process.env.DAILY_TOPIC || 'on');
+const DAILY_TOPIC_HOUR = Math.min(23, Math.max(0, Number(process.env.DAILY_TOPIC_HOUR ?? 6)));
+const topicNow = new Map();          // chanKey -> current topic as the server last told us
+const humanTopicDay = new Map();     // chanKey -> IST day a person set the topic
+let topicDoneDay = '';
+let topicTriedAt = 0;
+function dailyTopicTick() {
+    if (!DAILY_TOPIC || !ready) return;
+    const room = config.channels[0];
+    if (!room) return;
+    const k = chanKey(room);
+    const day = dailyTopicLib.istDay();
+    if (topicDoneDay === day.key || day.hour < DAILY_TOPIC_HOUR) return;
+    if (dailyTopicLib.isTodays(topicNow.get(k))) { topicDoneDay = day.key; return; }
+    if (humanTopicDay.get(k) === day.key) { topicDoneDay = day.key; return; }
+    if (!opped.has(k)) return;
+    // One retry after 10 minutes, then give up for the day: a topic that keeps
+    // snapping back is ChanServ's TOPICLOCK, and fighting it is a flood.
+    if (topicTriedAt && Date.now() - topicTriedAt < 10 * 60000) return;
+    if (topicTriedAt) {
+        log('TOPIC', `today's topic did not stick in ${room} (TOPICLOCK?) — leaving it for today.`);
+        topicDoneDay = day.key; topicTriedAt = 0; return;
+    }
+    topicTriedAt = Date.now();
+    send(`TOPIC ${room} :${dailyTopicLib.dailyTopic()}`);
+    log('TOPIC', `set today's topic in ${room}.`);
+}
+setInterval(() => { try { dailyTopicTick(); } catch (e) { log('TOPIC', e.message); } }, 5 * 60000).unref?.();
+setTimeout(() => { try { dailyTopicTick(); } catch (e) { /* noop */ } }, 90000).unref?.();
+
 // ── Host mode (!!host) ─────────────────────────────────────────────────────
 // Built here, after the recruiter, and driven by one 60s timer. Every line it
 // says goes through say() → the paced queue; its AI calls go through the
 // proactive path and the global aiRateOk() gate, capped again inside Host.
 const host = new Host({
     log: (tag, m) => log(tag, m),
-    say: (c, line) => { say(c, line); rememberSaid2(c, currentNick, line); },
+    // Styled (font of the day, a colour, names in bold) unless STYLE_LINES=off.
+    say: (c, line) => {
+        const names = [...(members.get(chanKey(c)) || [])];
+        say(c, STYLE_LINES ? styleLine(line, { names }) : line);
+        rememberSaid2(c, currentNick, line);
+    },
     lines: (c) => recentSaid.get(chanKey(c)) || [],
     isOurs: (n) => String(n).toLowerCase() === String(currentNick).toLowerCase() || isOneOfOurs(n),
     humansIn: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)).length,
@@ -1563,8 +1605,35 @@ function coalesceModes(first, queue) {
     return `MODE ${chan} ${sign}${letter.repeat(targets.length)} ${targets.join(' ')}`;
 }
 
+// ── Speak only in our own rooms (owner, 2026-11-29) ──────────────────────────
+// "make sure the bots are not typing anything in any other rooms for now".
+// Every channel PRIVMSG/NOTICE passes here; one to a room that is not ours —
+// a recruit source, #trivia, a !!join'd room — is dropped and logged once per
+// room. Messages to PEOPLE are unaffected. SPEAK_ANYWHERE=on lifts it.
+const SPEAK_ANYWHERE = /^(1|on|yes|true)$/i.test(process.env.SPEAK_ANYWHERE || 'off');
+const gaggedLogged = new Set();
+function mayPostIn(chan) {
+    const k = chanKey(chan);
+    if (homeChannels.has(k)) return true;
+    if (findItRoom && k === chanKey(findItRoom)) return true;
+    // The trust constants are declared further down; `typeof` does not protect
+    // against the temporal dead zone, so read them defensively.
+    try { if (TRUST_CHANNEL && k === chanKey(TRUST_CHANNEL)) return true; } catch (e) { /* not yet */ }
+    try { if (TRUST_BUS_CHANNEL && k === chanKey(TRUST_BUS_CHANNEL)) return true; } catch (e) { /* not yet */ }
+    return false;
+}
+function outboundAllowed(data) {
+    if (SPEAK_ANYWHERE) return true;
+    const m = /^(?:PRIVMSG|NOTICE) (#\S+) /.exec(String(data));
+    if (!m || mayPostIn(m[1])) return true;
+    const k = chanKey(m[1]);
+    if (!gaggedLogged.has(k)) { gaggedLogged.add(k); log('INFO', `Not posting in ${m[1]} — not one of our rooms.`); }
+    return false;
+}
+
 function send(data) {
     if (!socket || !socket.writable) return;
+    if (!outboundAllowed(data)) return;
     // Protocol keepalives must never sit in a queue.
     if (/^(PONG|PING|QUIT)/.test(data)) { socket.write(data + '\r\n'); return; }
     if (tokens > 0 && !outQueue.length) {
@@ -1613,6 +1682,7 @@ function sendIdle(data) {
  */
 function sendFirst(data) {
     if (!socket || !socket.writable) return;
+    if (!outboundAllowed(data)) return;
     if (tokens > 0 && !outUrgent.length && !outQueue.length) {
         tokens -= 1; socket.write(data + '\r\n'); return;
     }
@@ -3676,7 +3746,51 @@ function handleTrustLine(from, text) {
         notePeerAction(data.n, data.a || 'act', data.c);
         return;
     }
+    if (verb === 'flag') {
+        // Andromeda saw this person abuse in a shadow room. It makes us KICK
+        // someone, so it is accepted only from one of our own bots (by host) —
+        // anybody can type "::flag" in the trust channel.
+        if (!isOneOfOurs(from)) { log('MOD', `ignored ::flag from ${from} — not one of our bots`); return; }
+        noteTrouble(data.n, data.h, `${data.w || 'trouble'} in ${data.r || 'a shadow room'}`);
+        return;
+    }
     // Reserved for later: ::mem (full-sync pulls)
+}
+
+// ── Known trouble, kept out of our rooms (owner, 2026-11-29) ─────────────────
+// People Andromeda saw abusing in the shadow rooms. Kept by nick AND by host,
+// because a cloak survives a nick change. Kicked the moment they join a home
+// room; trusted people, mods and our bots never.
+const TROUBLE_TTL_MS = Math.max(3600000, Number(process.env.TROUBLE_TTL_HOURS || 168) * 3600000);
+const troubleNicks = new Map();   // nick(lower) -> {why, at, host}
+const troubleHosts = new Map();   // host(lower) -> {why, at, nick}
+function noteTrouble(nick, host, why) {
+    const n = String(nick || '').toLowerCase();
+    const h = String(host || '').toLowerCase();
+    if (!n && !h) return;
+    const rec = { why: String(why).slice(0, 80), at: Date.now(), nick: nick || '', host: h };
+    if (n) troubleNicks.set(n, rec);
+    if (h) troubleHosts.set(h, rec);
+    log('MOD', `Flagged ${nick} (${h || 'no host'}) — ${rec.why}. Kicked on arrival for ${Math.round(TROUBLE_TTL_MS / 3600000)}h.`);
+    for (const o of config.owners) {
+        notice(o, `\x0307[SHADOW]\x03 flagged \x02${nick}\x02 — ${rec.why}. They will be kicked if they enter our rooms.`);
+    }
+}
+function troubleFor(nick) {
+    const now = Date.now();
+    const byNick = troubleNicks.get(String(nick || '').toLowerCase());
+    const host = String(hostOf.get(String(nick || '').toLowerCase()) || '').split('@')[1] || '';
+    const byHost = host ? troubleHosts.get(host.toLowerCase()) : null;
+    const rec = [byNick, byHost].find((r) => r && now - r.at < TROUBLE_TTL_MS);
+    return rec || null;
+}
+function kickIfTrouble(chan, nick) {
+    if (isOwner(nick) || isAdmin(nick) || isTrusted(nick) || isOneOfOurs(nick) || isChannelMod(chan, nick)) return false;
+    const rec = troubleFor(nick);
+    if (!rec) return false;
+    // A moment for the JOIN to settle, then out — under any nick on that host.
+    setTimeout(() => kickUser(chan, nick, `known trouble — ${rec.why}`), 1500);
+    return true;
 }
 
 function partnerIsSilent() {
@@ -6022,7 +6136,9 @@ function handleCommand(chan, nick, message) {
                 reply(`I have no ops in ${room}, so the server will refuse a topic change.`);
                 break;
             }
-            send(`TOPIC ${room} :${desiredTopic(room)}`);
+            // The main room gets today's daily topic; anywhere else the signpost.
+            send(`TOPIC ${room} :${chanKey(room) === chanKey(config.channels[0] || '')
+                ? dailyTopicLib.dailyTopic() : desiredTopic(room)}`);
             topicSet.add(chanKey(room));
             reply(`Topic set on ${room}. If it snaps back, the channel has TOPICLOCK `
                 + 'and ChanServ has to make the change: /msg ChanServ TOPIC ' + room + ' <text>');
@@ -8090,6 +8206,7 @@ function handleLine(line) {
     if (command === '332' && params[2] !== undefined) {
         const t = params.slice(2).join(' ').replace(/^:/, '');
         game.rememberTopic(t);
+        topicNow.set(chanKey(params[1]), t);
         if (isOurChannel(params[1])) setTimeout(() => signpost(params[1], t), 8000);
     }
     if (command === '324' && params[1] && params[2]) {   // RPL_CHANNELMODEIS
@@ -8103,6 +8220,13 @@ function handleLine(line) {
     }
     if (command === 'TOPIC' && nick) {
         game.rememberTopic(msg);
+        topicNow.set(chanKey(tgt), msg);
+        // A PERSON changed it today: their topic stands until tomorrow.
+        if (nick.toLowerCase() !== String(currentNick).toLowerCase() && !isOneOfOurs(nick)
+            && !/serv$/i.test(nick)) {
+            humanTopicDay.set(chanKey(tgt), dailyTopicLib.istDay().key);
+            log('TOPIC', `${nick} set the topic in ${tgt} — leaving it until tomorrow.`);
+        }
     }
 
     if (command === '353') {                       // NAMES reply -> membership + our own status
@@ -8283,6 +8407,7 @@ function handleLine(line) {
         // this person. Only in home channel (gated inside the function).
         try { maybeProactiveJoinCallback(nick, c); } catch (e) { /* never block join flow */ }
         try { if (ready && nick.toLowerCase() !== String(currentNick).toLowerCase()) host.onJoin(c, nick); } catch (e) { /* never block join flow */ }
+        try { if (ready && homeChannels.has(chanKey(c))) kickIfTrouble(c, nick); } catch (e) { log('MOD', `trouble check: ${e.message}`); }
 
         // Hop a registered regular up into the closed room, silently. Gated on
         // `ready` so a reconnect's arrivals do not trigger a burst, and tried
@@ -8491,6 +8616,19 @@ function handleLine(line) {
     // A room that is not ours. We are a guest: never speak, never set a mode,
     // never moderate. Only listen for our own channel being advertised, which
     // is how the last raid was assembled before any of it reached home.
+    // Trust-channel inter-bot comms, on the trust channel OR the bus. This MUST
+    // come before the foreign-room branch below: neither room is in
+    // isOurChannel(), so every ::hb/::act/::saw from the partner was swallowed
+    // there as watch-only chatter and this handler never ran (found 2026-11-29
+    // while wiring ::flag). It never enters moderation/reputation/game paths.
+    if (command === 'PRIVMSG' && nick && /^#/.test(tgt || '')
+            && [TRUST_CHANNEL, TRUST_BUS_CHANNEL].filter(Boolean)
+                .some((c) => c.toLowerCase() === String(tgt).toLowerCase())) {
+        if (isReplay(tags)) return;                      // +H replay — ignore
+        handleTrustLine(nick, msg);
+        return;
+    }
+
     if (command === 'PRIVMSG' && nick && /^#/.test(tgt || '') && !isOurChannel(tgt)) {
         // Phase 2.5: capture memory from recruit rooms too, tagged by room. If
         // this person later walks into #batcave, the bot already knows what
@@ -8529,15 +8667,6 @@ function handleLine(line) {
         return;
     }
 
-    // Trust-channel inter-bot comms. Handled BEFORE isOurChannel() so it never
-    // enters moderation/reputation/game paths; the trust channel is for bots and
-    // for human admins managing flags, nothing more.
-    if (command === 'PRIVMSG' && nick && TRUST_CHANNEL
-            && String(tgt || '').toLowerCase() === TRUST_CHANNEL.toLowerCase()) {
-        if (isReplay(tags)) return;                      // +H replay — ignore
-        handleTrustLine(nick, msg);
-        return;
-    }
 
     if (command === 'PRIVMSG' && isOurChannel(tgt) && nick) {
         if (isReplay(tags)) return;                       // +H backlog, not live

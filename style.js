@@ -1,0 +1,60 @@
+'use strict';
+// How the bots' own lines look (owner, 2026-11-29): the fonts from the owner's
+// Cool Fonts Typer extension (vendor/coolfonts.js, unchanged) — fonts only, no
+// effects or combos — plus IRC colour and bold.
+//
+// What is NEVER restyled, because it has to keep working:
+//   - people's nicks: a nick in a fancy font no longer highlights the person.
+//     Names go BOLD instead, in plain letters.
+//   - links, #channels and !!commands: restyled, they stop being clickable or
+//     runnable ("!!yt …" sent in a font is not a command any more).
+
+const CoolFonts = require('./vendor/coolfonts');
+
+// The ones that stay readable in every IRC client we have seen.
+const FONTS = Object.freeze(['boldScript', 'bold', 'italic', 'boldItalic', 'gothic', 'boldGothic',
+    'outline', 'sansBold', 'sansItalic', 'smallCaps', 'script']);
+// mIRC colours that read on both light and dark backgrounds.
+const COLORS = Object.freeze(['03', '04', '06', '07', '10', '12', '13']);
+
+const B = '\x02';
+const C = '\x03';
+
+/** Same font all day, a different one tomorrow. */
+function fontOfDay(date = new Date()) {
+    const day = Math.floor(date.getTime() / 86400000);
+    return FONTS[day % FONTS.length];
+}
+
+const KEEP = /^(https?:\/\/\S+|www\.\S+|#\S+|!!\S*|\$\$?\S*|@\S+)$/i;
+
+/**
+ * Style one line.
+ * @param {string} text
+ * @param {{names?:string[], font?:string, color?:string|null, rnd?:Function}} o
+ */
+function style(text, o = {}) {
+    // A command must reach the other bot exactly as typed.
+    if (/^\s*(!!|\$\$?|\.)\S/.test(String(text))) return String(text);
+    const names = new Set((o.names || []).map((n) => String(n).toLowerCase()));
+    const font = o.font || fontOfDay();
+    const rnd = o.rnd || Math.random;
+    const color = o.color === null ? null : (o.color || COLORS[Math.floor(rnd() * COLORS.length)]);
+    // Split into words and the gaps between them, so punctuation and spacing survive.
+    const out = String(text).split(/(\s+)/).map((tok) => {
+        if (!tok || /^\s+$/.test(tok)) return tok;
+        const m = tok.match(/^([^A-Za-z0-9_\[\]{}^|`\\-]*)(.*?)([^A-Za-z0-9_\[\]{}^|`\\-]*)$/);
+        const [, pre, core, post] = m || ['', '', tok, ''];
+        if (core && names.has(core.toLowerCase())) return `${pre}${B}${core}${B}${post}`;
+        if (KEEP.test(tok) || /[^\x00-\x7F]/.test(tok)) return tok;   // links, rooms, commands, emoji
+        return CoolFonts.transform(tok, font, 'none');
+    }).join('');
+    return color ? `${C}${color}${out}${C}` : out;
+}
+
+/** Remove IRC formatting (for Discord, logs, and comparing lines). */
+function plain(text) {
+    return String(text).replace(/\x03\d{0,2}(,\d{1,2})?|[\x02\x0f\x16\x1d\x1f]/g, '');
+}
+
+module.exports = { style, plain, fontOfDay, FONTS, COLORS };

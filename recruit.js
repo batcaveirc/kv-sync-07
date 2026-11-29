@@ -681,6 +681,10 @@ class Recruiter {
     }
 
     announce() {
+        // Off unless RECRUIT_ANNOUNCE=on (owner, 2026-11-29: the bots type
+        // nothing in rooms that are not ours). Inviting stays — an INVITE goes
+        // to the person, not the room.
+        if (!/^(1|on|yes|true)$/i.test(process.env.RECRUIT_ANNOUNCE || 'off')) return null;
         if (!this.enabled) return null;
         const usable = this.usableChannels();
         if (!usable.length) return null;

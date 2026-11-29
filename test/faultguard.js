@@ -111,6 +111,11 @@ function phase2() {
     for (const f of fs.readdirSync(root)) {
         if (f.endsWith('.js')) fs.copyFileSync(path.join(root, f), path.join(dir, f));
     }
+    // vendor/ holds the owner's font file (style.js requires it).
+    fs.mkdirSync(path.join(dir, 'vendor'), { recursive: true });
+    for (const f of fs.readdirSync(path.join(root, 'vendor'))) {
+        fs.copyFileSync(path.join(root, 'vendor', f), path.join(dir, 'vendor', f));
+    }
     const src = fs.readFileSync(path.join(root, 'action-bot.js'), 'utf8');
     const marker = 'function handleLine(line) {';
     if (!src.includes(marker)) { console.log('  [FAIL] could not inject — handleLine moved'); process.exit(1); }

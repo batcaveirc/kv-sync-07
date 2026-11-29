@@ -97,7 +97,8 @@ jobs:
           # and heartbeats kept landing in the middle of it. The bus holds
           # nothing, so it is safe to create and safe to lose. Empty = the old
           # behaviour, chatter back in the trust channel.
-          TRUST_BUS_CHANNEL: ${{ secrets.TRUST_BUS_CHANNEL || '#batcave-bus' }}
+          # Bot-to-bot messages ride #batcave-trust again (owner trimmed #batcave-bus).
+          TRUST_BUS_CHANNEL: ${{ secrets.TRUST_BUS_CHANNEL || '' }}
           # Hop registered regulars up into the closed room. When a registered
           # regular (whitelisted / trusted / !!protect) joins HOPUP_FROM, they get
           # a SILENT invite to HOPUP_TO — clients auto-join a +R room they are
