@@ -100,7 +100,7 @@ server.listen(0, '127.0.0.1', () => {
 
         console.log('— with nothing configured at all —');
         let n = said().length;
-        say('!!nick status');
+        say(',nick status');
         await waitFor(() => /Rotation (on|off)/.test(said().slice(n)));
         c('rotation is ON without anybody switching it on',
           /Rotation on/.test(said().slice(n)), said().slice(n).slice(-160));
@@ -109,7 +109,7 @@ server.listen(0, '127.0.0.1', () => {
           said().slice(n).slice(-200));
 
         console.log('\n— the name it picks —');
-        say('!!nick now');
+        say(',nick now');
         await waitFor(() => nickLines.length >= 1);
         const first = nickLines[0] || '';
 
@@ -138,7 +138,7 @@ server.listen(0, '127.0.0.1', () => {
         c('and that is what it ends up wearing', wearing === first);
 
         console.log('\n— and a different one next time —');
-        say('!!nick now');
+        say(',nick now');
         await waitFor(() => nickLines.length >= 2);
         c('the next rotation is a different name again',
           nickLines[1] !== nickLines[0], `asked: ${JSON.stringify(nickLines)}`);

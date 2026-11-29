@@ -4,7 +4,7 @@
 // its limits, unprompted, on every connect. So every limit was a guess: a
 // hardcoded 30 for the nick length, four modes per line under a comment
 // admitting "MODES= is usually higher". Guessing low wastes room; guessing high
-// gets the line silently truncated, which is how !!help lost its tail.
+// gets the line silently truncated, which is how ,help lost its tail.
 //
 // Here the server says NICKLEN=9. A generated name must FIT — if the bot keeps
 // believing its own 30, it asks for Dracula47 and the server rejects the NICK,
@@ -100,7 +100,7 @@ server.listen(0, '127.0.0.1', () => {
         await waitFor(() => /Got ops in|Already opped/.test(log), 30000);
 
         console.log('— the server said NICKLEN=9 —');
-        sock.write(`:boss!u@home PRIVMSG ${CHAN} :!!nick now\r\n`);
+        sock.write(`:boss!u@home PRIVMSG ${CHAN} :,nick now\r\n`);
         await waitFor(() => nickLines.length >= 1);
         const got = nickLines[0] || '';
         c('the generated name fits the limit the server gave',

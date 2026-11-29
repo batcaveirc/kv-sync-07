@@ -10,8 +10,8 @@ let f = 0;
 const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${n}${!ok && d ? ' — ' + d : ''}`); };
 
 console.log('— the door —');
-c('!!door on sets +i', src.includes('send(`MODE ${chan} +i`)'));
-c('!!door off clears it', src.includes('send(`MODE ${chan} -i`)'));
+c(',door on sets +i', src.includes('send(`MODE ${chan} +i`)'));
+c(',door off clears it', src.includes('send(`MODE ${chan} -i`)'));
 c('it is admin-only', /case 'door': \{\s*\n\s*if \(!admin\)/.test(src));
 c('and says the recruiter still works', src.includes('an\n                    + \'INVITE waives +i') || src.includes('INVITE waives +i'),
   'the trade has to be stated: +i stops the curious as well as the raid');
@@ -19,8 +19,8 @@ c('and says the recruiter still works', src.includes('an\n                    + 
 console.log('— the knock —');
 c('the 710 numeric is handled', src.includes("command === '710'"));
 c('a knock is announced to the room', src.includes('is knocking'));
-c('and to the operators with the command', src.includes('!!letin ${who}'));
-c('!!letin sends a real INVITE', src.includes('send(`INVITE ${target} ${chan}`)'));
+c('and to the operators with the command', src.includes(',letin ${who}'));
+c(',letin sends a real INVITE', src.includes('send(`INVITE ${target} ${chan}`)'));
 
 console.log('— who does not get announced —');
 c('somebody already denied is not', src.includes('isForfeited(who)'),
@@ -49,7 +49,7 @@ c('and mask entries too', src.includes('MODE ${chan} +I ${m}'));
       door.indexOf('syncInviteExceptions(chan, reply);') < door.indexOf('send(`MODE ${chan} +i`)'),
       'otherwise every regular is briefly locked out of their own room');
 }
-c('!!door sync refreshes after trust changes', src.includes("arg === 'sync'"));
+c(',door sync refreshes after trust changes', src.includes("arg === 'sync'"));
 
 console.log('\n— but a nick-only trust does NOT get one —');
 c('only accounts and masks become exceptions', src.includes('asAccount') && src.includes("name.includes('@')"),

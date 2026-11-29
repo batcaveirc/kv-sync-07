@@ -1,5 +1,5 @@
 'use strict';
-// !!shoot — a nick goes up as the target and the room types "shoot" at it.
+// ,shoot — a nick goes up as the target and the room types "shoot" at it.
 //
 // What matters here is not the flavour text. It is that the game cannot remove
 // somebody it should not: no self, no fleet, no staff, nobody twice in a day,
@@ -45,7 +45,7 @@ function rig(opts = {}) {
 console.log('— a target goes up, and never wears our own name —');
 {
     const r = rig({ rolls: [0.99] });
-    c('!!shoot with nothing up puts a target up', r.game.handle('nora', '#batcave', 'shoot', []) === true);
+    c(',shoot with nothing up puts a target up', r.game.handle('nora', '#batcave', 'shoot', []) === true);
     c('the room is told what to type', r.said.some(([, m]) => /TARGET/.test(m) && /shoot/.test(m)),
       JSON.stringify(r.said));
     c('the bot is not its own target', r.game.round && r.game.round.target !== 'Dracula');
@@ -85,7 +85,7 @@ console.log('\n— a dodge is a miss, and a miss costs the room —');
     c('the nominee is a real, unprotected person', r.game.pending.victim === 'nora' || r.game.pending.victim === 'samosa',
       `chose ${r.game.pending && r.game.pending.victim}`);
     c('the room is told how to spare them',
-      r.said.some(([, m]) => /spare/.test(m) && /!!shoot spare/.test(m)), JSON.stringify(r.said));
+      r.said.some(([, m]) => /spare/.test(m) && /,shoot spare/.test(m)), JSON.stringify(r.said));
 
     r.advance(12_000);
     r.game.tick();
@@ -165,7 +165,7 @@ console.log('\n— the bare word, the board, and stopping —');
     r.game.handle('nora', '#batcave', 'shoot', []);
     r.game.handle('nora', '#batcave', 'shoot', []);
     r.game.handle('nora', '#batcave', 'shootstats', []);
-    c('!!shootstats answers the person privately', r.notices.some(([n, m]) => n === 'nora' && /nora/.test(m)),
+    c(',shootstats answers the person privately', r.notices.some(([n, m]) => n === 'nora' && /nora/.test(m)),
       JSON.stringify(r.notices));
     c('and it reports the kill', r.notices.some(([, m]) => /1 down/.test(m)), JSON.stringify(r.notices));
 }
@@ -205,7 +205,7 @@ console.log('\n— "off" means off, and a stray word is not a shot —');
     c('a round is up', !!r.game.round);
     r.said.length = 0;
     r.game.handle('vikram', '#batcave', 'shoot', ['off']);
-    c('!!shoot off ends the game instead of starting one', r.game.round === null,
+    c(',shoot off ends the game instead of starting one', r.game.round === null,
       `round is ${JSON.stringify(r.game.round)}`);
     c('and says so in the room', r.said.some(([, m]) => /stopped/i.test(m)), JSON.stringify(r.said));
 }
@@ -242,7 +242,7 @@ console.log('\n— a service bot is not a player —');
 console.log('\n— switched off means switched off —');
 {
     const r = rig({ enabled: false });
-    c('!!shoot is not ours when SHOOT_ON=off', r.game.handle('nora', '#batcave', 'shoot', []) === false);
+    c(',shoot is not ours when SHOOT_ON=off', r.game.handle('nora', '#batcave', 'shoot', []) === false);
     c('and it eats no chat', r.game.onMessage('nora', '#batcave', 'shoot') === false);
 }
 

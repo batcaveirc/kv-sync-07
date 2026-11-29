@@ -6,8 +6,8 @@
 // What is NEVER restyled, because it has to keep working:
 //   - people's nicks: a nick in a fancy font no longer highlights the person.
 //     Names go BOLD instead, in plain letters.
-//   - links, #channels and !!commands: restyled, they stop being clickable or
-//     runnable ("!!yt …" sent in a font is not a command any more).
+//   - links, #channels and ,commands: restyled, they stop being clickable or
+//     runnable (",yt …" sent in a font is not a command any more).
 
 const CoolFonts = require('./vendor/coolfonts');
 
@@ -36,7 +36,7 @@ function nextFont(rnd = Math.random) {
     return lastFont;
 }
 
-const KEEP = /^(https?:\/\/\S+|www\.\S+|#\S+|!!\S*|\$\$?\S*|@\S+)$/i;
+const KEEP = /^(https?:\/\/\S+|www\.\S+|#\S+|!!\S*|\$\$?\S*|[,.][a-z]\S*|@\S+)$/i;
 
 /**
  * Style one line.
@@ -45,18 +45,28 @@ const KEEP = /^(https?:\/\/\S+|www\.\S+|#\S+|!!\S*|\$\$?\S*|@\S+)$/i;
  */
 function style(text, o = {}) {
     // A command must reach the other bot exactly as typed.
-    if (/^\s*(!!|\$\$?|\.)\S/.test(String(text))) return String(text);
+    if (/^\s*(!!|\$\$?|\.|,)[a-z]/i.test(String(text))) return String(text);
     const names = new Set((o.names || []).map((n) => String(n).toLowerCase()));
     const font = o.font || nextFont(o.rnd || Math.random);
     const rnd = o.rnd || Math.random;
     const color = o.color === null ? null : (o.color || COLORS[Math.floor(rnd() * COLORS.length)]);
-    // Split into words and the gaps between them, so punctuation and spacing survive.
-    const out = String(text).split(/(\s+)/).map((tok) => {
+    // Only ONE short run of words gets the font (owner, 2026-11-29: "dont let
+    // it use up every word with fancy font so it dont take much space"). A
+    // fancy letter is 4 bytes; a fully styled line overflowed IRC's 512-byte
+    // limit and was cut off mid-sentence.
+    const toks = String(text).split(/(\s+)/);
+    const plainWord = (tok) => tok && !/^\s+$/.test(tok) && !KEEP.test(tok) && !/[^\x00-\x7F]/.test(tok)
+        && !names.has(tok.replace(/^[^A-Za-z0-9_]+|[^A-Za-z0-9_]+$/g, '').toLowerCase());
+    const eligible = toks.map((t, i) => (plainWord(t) ? i : -1)).filter((i) => i >= 0);
+    const runLen = Math.max(1, Math.min(eligible.length, o.runWords || (2 + Math.floor(rnd() * 3))));
+    const startAt = eligible.length > runLen ? Math.floor(rnd() * (eligible.length - runLen + 1)) : 0;
+    const fancy = new Set(eligible.slice(startAt, startAt + runLen));
+    const out = toks.map((tok, i) => {
         if (!tok || /^\s+$/.test(tok)) return tok;
         const m = tok.match(/^([^A-Za-z0-9_\[\]{}^|`\\-]*)(.*?)([^A-Za-z0-9_\[\]{}^|`\\-]*)$/);
         const [, pre, core, post] = m || ['', '', tok, ''];
         if (core && names.has(core.toLowerCase())) return `${pre}${B}${core}${B}${post}`;
-        if (KEEP.test(tok) || /[^\x00-\x7F]/.test(tok)) return tok;   // links, rooms, commands, emoji
+        if (!fancy.has(i)) return tok;                                   // the rest stays plain
         return CoolFonts.transform(tok, font, 'none');
     }).join('');
     return color ? `${C}${color}${out}${C}` : out;

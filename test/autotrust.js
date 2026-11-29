@@ -35,14 +35,14 @@ srv.listen(0,'127.0.0.1', async () => {
   await wait(11000);   // the FLAGS request is deliberately delayed after join
 
   console.log('— the trust channel is the store —');
-  out.length=0; say('boss','!!trust');
+  out.length=0; say('boss',',trust');
   await wait(1200);
   c('it lists what ChanServ holds', notices().some(l=>/Trusted \(2/.test(l)),
     notices().join(' | ')||'(nothing)');
   c('and names the channel it came from', notices().some(l=>/#batcave-trust/.test(l)));
 
   console.log('\n— adding somebody writes to ChanServ, not to a secret —');
-  out.length=0; say('boss','!!trust add Nessie');
+  out.length=0; say('boss',',trust add Nessie');
   await wait(1200);
   c('it edits the access list', out.some(l=>/PRIVMSG ChanServ :FLAGS #batcave-trust Nessie \+V/.test(l)),
     out.filter(l=>/ChanServ/.test(l)).join(' | ')||'(nothing)');
@@ -63,15 +63,15 @@ srv.listen(0,'127.0.0.1', async () => {
   c('a moderator is told, with the reason',
     notices().some(l=>/TRUST.*JAILER.*no longer a trusted regular.*severe language/.test(l)),
     notices().join(' | ')||'(nobody told)');
-  c('and told how to undo it', notices().some(l=>/!!trust add JAILER/.test(l)));
+  c('and told how to undo it', notices().some(l=>/,trust add JAILER/.test(l)));
 
   console.log('\n— the blunt command still works —');
-  out.length=0; say('boss','!!untrust add soul');
+  out.length=0; say('boss',',untrust add soul');
   await wait(1200);
-  c('!!untrust still exists', notices().some(l=>/soul is untrusted/.test(l)), notices().join(' | '));
-  out.length=0; say('boss','!!untrust');
+  c(',untrust still exists', notices().some(l=>/soul is untrusted/.test(l)), notices().join(' | '));
+  out.length=0; say('boss',',untrust');
   // 1200 was right at five lines a second; the bot now paces at two, because
-  // five got it killed for flooding. A !!untrust here is a ChanServ round trip
+  // five got it killed for flooding. A ,untrust here is a ChanServ round trip
   // AND a listing read back from the trust channel — several lines, and the
   // window was sized for none of that. Verified as timing, not behaviour.
   await wait(3600);

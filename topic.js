@@ -49,12 +49,12 @@ function dailyTopic(ms = Date.now(), maxBytes = TOPIC_MAX_BYTES) {
     const q = QUESTIONS[day.index % QUESTIONS.length];
     const f = (t, on) => (on ? style(t, { font, color: null }) : t);
     const build = (titleF, themeF, qF) => `\x02${f('The BatCave', titleF)}\x02 ✦ ${day.label} ✦ `
-        + `${f(theme, themeF)} ✦ ${f(`today's question: ${q}`, qF)} ✦ !!help`;
+        + `${f(theme, themeF)} ✦ ${f(`today's question: ${q}`, qF)} ✦ ,help`;
     for (const [a, b, c] of [[1, 1, 1], [1, 1, 0], [1, 0, 0], [0, 0, 0]]) {
         const t = build(a, b, c);
         if (Buffer.byteLength(t) <= maxBytes) return t;
     }
-    return `\x02The BatCave\x02 ✦ ${day.label} ✦ ${theme} ✦ !!help`;
+    return `\x02The BatCave\x02 ✦ ${day.label} ✦ ${theme} ✦ ,help`;
 }
 
 /** Does this topic already belong to today? */

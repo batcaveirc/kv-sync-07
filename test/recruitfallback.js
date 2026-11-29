@@ -30,7 +30,7 @@ c(`every eligible person is reached despite an unreachable room (got ${got}/4)`,
 c('and the 5th attempt finds the pool drained, not an error', r.inviteOne() === null);
 c('never invites the operator', !sent.some(l => /ops_guy/.test(l)));
 c('never invites the same person twice', new Set(sent).size === sent.length);
-c(`recent list is populated for !!recruit (${r.recent.length})`, r.recent.length === 4);
+c(`recent list is populated for ,recruit (${r.recent.length})`, r.recent.length === 4);
 c('recent entries name the room they came from', r.recent.every(x => x.chan && x.target));
 
 const ex = r.explain();

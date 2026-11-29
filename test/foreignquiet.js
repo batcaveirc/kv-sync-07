@@ -25,8 +25,10 @@ srv.listen(0, '127.0.0.1', async () => {
   let f = 0; const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${n}${!ok && d ? ' — ' + d : ''}`); };
   await wait(7000);
   // The owner asks for an announcement in the source room: the old path posted there.
-  sock.write(':boss!u@h PRIVMSG #source :!!fun\r\n');
-  sock.write(':boss!u@h PRIVMSG #batcave :!!ping\r\n');
+  sock.write(':boss!u@h PRIVMSG #source :,fun\r\n');
+  // ,help, a real command: since the prefix became "," a non-command such as
+  // ",ping" gets no reply at all, so it cannot prove notices still go out.
+  sock.write(':boss!u@h PRIVMSG #batcave :,help\r\n');
   await wait(2500);
   const foreign = out.filter((l) => /^(PRIVMSG|NOTICE) #source /.test(l));
   c('nothing at all is posted in a room that is not ours', foreign.length === 0, foreign.join(' | '));

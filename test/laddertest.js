@@ -105,7 +105,7 @@ check('without telling the room why', !sent(/^PRIVMSG #batcave :.*(\[MOD\]|Voice
  sock.write(':joker2!j@4.4.4.4 PRIVMSG #batcave :you are a fucking bastard\r\n');
  await wait(1400);
  out.length=0;
- sock.write(':boss!b@5.5.5.5 PRIVMSG #batcave :!!unwarn joker2\r\n');
+ sock.write(':boss!b@5.5.5.5 PRIVMSG #batcave :,unwarn joker2\r\n');
  await wait(1400);
  check('a mod can clear a strike and hand the voice back',
        sent(/slate wiped clean/) && sent(/^MODE #batcave \+v joker2$/),

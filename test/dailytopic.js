@@ -1,7 +1,7 @@
 // The daily topic: set once a day in the main room, never over a person's
 // topic, never twice after a restart, gives up if ChanServ reverts it.
 const net = require('net'); const { spawn } = require('child_process');
-const out = []; let sock = null; let topic = 'Invite-only. Say !!help for what you can use here';
+const out = []; let sock = null; let topic = 'Invite-only. Say ,help for what you can use here';
 const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf = '';
   s.on('data', (d) => { buf += d.toString(); const L = buf.split('\r\n'); buf = L.pop();
     for (const l of L) { if (!l.trim()) continue; out.push(l);
@@ -30,14 +30,14 @@ srv.listen(0, '127.0.0.1', async () => {
   await wait(95000);
   c('today\'s topic is set in the main room after login', sets().length === 1 && /✦ \d+ \w+ ✦/.test(sets()[0]), sets().join(' | '));
   c('it fits the byte limit', sets().length && Buffer.byteLength(sets()[0]) <= 310, String(sets()[0] && Buffer.byteLength(sets()[0])));
-  c('it ends with !!help, which stays a plain command', /!!help$/.test(sets()[0] || ''));
+  c('it ends with ,help, which stays a plain command', /,help$/.test(sets()[0] || ''));
   // A person changes it: the bot must leave it alone.
   sock.write(':boss!u@h TOPIC #batcave :movie night at 10, be there\r\n');
   await wait(800);
   c('a person\'s topic is noted and left until tomorrow', /set the topic in #batcave — leaving it until tomorrow/.test(log));
   out.length = 0;
-  sock.write(':boss!u@h PRIVMSG #batcave :!!topic\r\n'); await wait(1200);
-  c('!!topic still sets today\'s topic on demand', sets().length === 1 && /✦/.test(sets()[0]), sets().join(' | '));
+  sock.write(':boss!u@h PRIVMSG #batcave :,topic\r\n'); await wait(1200);
+  c(',topic still sets today\'s topic on demand', sets().length === 1 && /✦/.test(sets()[0]), sets().join(' | '));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);
 });
 setTimeout(() => { console.log('timeout'); process.exit(1); }, 130000);

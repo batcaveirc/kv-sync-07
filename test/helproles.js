@@ -1,5 +1,5 @@
 // Help by role (owner, 2026-11-29): normal users see only their commands and are
-// never told the mod/owner lists exist; !!info about others is for mods.
+// never told the mod/owner lists exist; ,info about others is for mods.
 const net = require('net'); const { spawn } = require('child_process');
 const out = []; let sock = null;
 const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf = '';
@@ -25,22 +25,22 @@ srv.listen(0, '127.0.0.1', async () => {
   const cmd = async (who, t) => { out.length = 0; sock.write(`:${who}!u@h PRIVMSG #batcave :${t}\r\n`); await wait(1200);
     return out.filter((l) => l.startsWith(`NOTICE ${who}`)).join(' | '); };
   await wait(6000);
-  const user = await cmd('megha', '!!help');
-  c('a normal user sees their commands', /!!seen/.test(user) && /!!help fun/.test(user), user);
-  c('…and nothing about mod or owner lists', !/help mods|help owner|banlist|!!ai |nsfw|aicheck/.test(user), user);
-  const userMods = await cmd('megha', '!!help mods');
-  c('asking for !!help mods as a normal user reveals nothing', !/kick|ban|Room|Bot/.test(userMods) && /!!help fun/.test(userMods), userMods);
-  const userOwner = await cmd('megha', '!!help owner');
-  c('nor does !!help owner', !/ai on|banlist|nsfw/.test(userOwner), userOwner);
-  const mod = await cmd('lucifer', '!!help mods');
-  c('a mod sees the mod commands', /Ban list/.test(mod) && /!!mod on\|off/.test(mod), mod.slice(0, 300));
-  c('…but not the owner-only ones', !/!!ai on #room|!!nsfw on|!!aicheck|banlist import/.test(mod), mod);
-  c('a mod is pointed at !!help mods, not !!help owner', /help mods/.test(await cmd('lucifer', '!!help')) && !/help owner/.test(await cmd('lucifer', '!!help')));
-  const own = await cmd('boss', '!!help owner');
-  c('the owner sees where the bot speaks and the owner switches', /only #batcave/.test(own) && /!!ai on #room/.test(own) && /banlist import/.test(own) && /aicheck/.test(own), own);
-  c('a normal user cannot look up someone else with !!info', /for the operators/.test(await cmd('megha', '!!info lucifer')));
-  c('…but can look themselves up', /megha/i.test(await cmd('megha', '!!info')));
-  c('a mod can look anyone up', /lucifer|megha/i.test(await cmd('lucifer', '!!info megha')) && !/for the operators/.test(await cmd('lucifer', '!!info megha')));
+  const user = await cmd('megha', ',help');
+  c('a normal user sees their commands', /,seen/.test(user) && /,help fun/.test(user), user);
+  c('…and nothing about mod or owner lists', !/help mods|help owner|banlist|,ai |nsfw|aicheck/.test(user), user);
+  const userMods = await cmd('megha', ',help mods');
+  c('asking for ,help mods as a normal user reveals nothing', !/kick|ban|Room|Bot/.test(userMods) && /,help fun/.test(userMods), userMods);
+  const userOwner = await cmd('megha', ',help owner');
+  c('nor does ,help owner', !/ai on|banlist|nsfw/.test(userOwner), userOwner);
+  const mod = await cmd('lucifer', ',help mods');
+  c('a mod sees the mod commands', /Ban list/.test(mod) && /,mod on\|off/.test(mod), mod.slice(0, 300));
+  c('…but not the owner-only ones', !/,ai on #room|,nsfw on|,aicheck|banlist import/.test(mod), mod);
+  c('a mod is pointed at ,help mods, not ,help owner', /help mods/.test(await cmd('lucifer', ',help')) && !/help owner/.test(await cmd('lucifer', ',help')));
+  const own = await cmd('boss', ',help owner');
+  c('the owner sees where the bot speaks and the owner switches', /only #batcave/.test(own) && /,ai on #room/.test(own) && /banlist import/.test(own) && /aicheck/.test(own), own);
+  c('a normal user cannot look up someone else with ,info', /for the operators/.test(await cmd('megha', ',info lucifer')));
+  c('…but can look themselves up', /megha/i.test(await cmd('megha', ',info')));
+  c('a mod can look anyone up', /lucifer|megha/i.test(await cmd('lucifer', ',info megha')) && !/for the operators/.test(await cmd('lucifer', ',info megha')));
   if (f) console.log(log.slice(-800));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);
 });

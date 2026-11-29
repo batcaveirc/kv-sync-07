@@ -1,5 +1,5 @@
 // The bot-kept ban list: plain masks only, matched on join, removable by
-// nick or mask (!!trust add), saved as a private GitHub variable.
+// nick or mask (,trust add), saved as a private GitHub variable.
 const { BanList, githubSaver, isPlainMask } = require('../banlist');
 let f = 0;
 const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${n}${!ok && d ? ' — ' + d : ''}`); };
@@ -15,7 +15,7 @@ const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FA
     c('…or by nick', b.matches('Troll', 'x@y')?.m === 'troll!*@*');
     c('an innocent joiner is not', b.matches('riya', 'r@clean.host') === null);
     const gone = b.remove('newnick', () => 'u@abc.def.IP');
-    c('!!trust add <nick> removes the entry that matches them', gone.includes('*!*@abc.def.IP') && b.size === 2, String(gone));
+    c(',trust add <nick> removes the entry that matches them', gone.includes('*!*@abc.def.IP') && b.size === 2, String(gone));
     c('…and by exact mask', b.remove('troll!*@*').length === 1 && b.size === 1);
     const saved = [];
     const b2 = new BanList({ save: async (j) => saved.push(j) });

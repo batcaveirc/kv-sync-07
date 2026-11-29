@@ -15,7 +15,7 @@ c('trusted, admin, owner or a channel op', src.includes('!isChannelMod(chan, nic
 // A silent refusal is indistinguishable from a broken feature, and that is
 // exactly how the room read it.
 c('a refusal SAYS so', src.includes('That is for trusted regulars'));
-c('and names the command to fix it', src.includes('!!trust add ${nick}'));
+c('and names the command to fix it', src.includes(',trust add ${nick}'));
 c('and that means the trust list, not voice',
   !/voiceIsSelective/.test(src.slice(src.indexOf('function shazam'), src.indexOf('function shazam') + 900)),
   'everybody in this room has voice, so voice cannot be the test');
@@ -53,7 +53,7 @@ c('it is advertised in help', /shazam[\s\S]{0,160}remove/i.test(helpCase),
   'a power nobody is told about is a power nobody uses');
 
 console.log('— one list, not two —');
-c('!!whitelist points at !!trust', src.includes('one list, one store'));
+c(',whitelist points at ,trust', src.includes('one list, one store'));
 c('and says why it changed', /which the old whitelist did not/.test(src));
 
 

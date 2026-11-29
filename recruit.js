@@ -19,7 +19,7 @@
 //   - nobody is ever invited twice, so an ignored invite is the end of it
 //   - operators, bots, services and anyone already in the room are skipped
 //   - only channels the owner has explicitly named
-//   - off unless RECRUIT_CHANNELS is set, and killable with !!recruit off
+//   - off unless RECRUIT_CHANNELS is set, and killable with ,recruit off
 
 // Owner-set pace: roughly one invitation a minute while there is anyone left
 // to invite. That is fast, and it is deliberate — see the note below on why it
@@ -45,7 +45,7 @@ const FIRST_GAP_MS = parseInt(process.env.RECRUIT_FIRST_MIN || '1', 10) * 60000;
 // protection is looking for, and this bot has been banned from a channel
 // before. Three a minute across several rooms is brisk without being a flood.
 const PER_ROUND = Math.max(1, parseInt(process.env.RECRUIT_PER_ROUND || '3', 10));
-// !!recruit all drips in small batches with real breaks between them, never a
+// ,recruit all drips in small batches with real breaks between them, never a
 // single 200-line dump: a big burst outran the server's RecvQ and, because the
 // backlog survived the bot's socket reconnect, re-flooded on every reconnect —
 // a crash loop every few minutes. 10 every 30s keeps the queue near-empty.
@@ -259,7 +259,7 @@ function nickTokens(nick) {
 // A teen age binds tightly enough to need no trailing boundary: "f16delhi"
 // cannot be read as anything but a sixteen-year-old in Delhi.
 // The age-then-letter form also has to match when the age is GLUED to a name:
-// "nitika13f" was invited by !!host on 2026-11-29 because the leading boundary
+// "nitika13f" was invited by ,host on 2026-11-29 because the leading boundary
 // demanded a non-letter before "13". The trailing side keeps a boundary so
 // "17mumbai"-style numbers are not read as ages.
 const UNDERAGE_TEEN = /(^|[^a-z0-9])((f|m)[\s_-]?1[0-7]([^0-9]|$)|1[0-7][\s_-]?(f|m|yo|yrs?|y)|age[\s_-]?1[0-7])|[a-z]1[0-7][\s_-]?(f|m|yo|yrs?)([^a-z]|$)/i;
@@ -328,7 +328,7 @@ class Recruiter {
         // days, and someone who ignored an invitation three weeks ago is not
         // being harassed by a second one.
         this.invited = new Map();
-        this.recent = [];              // last few invites, so !!recruit can show its work
+        this.recent = [];              // last few invites, so ,recruit can show its work
         this.timers = {};             // name -> the ONE live handle for that job
         this.started = false;
     }
@@ -641,7 +641,7 @@ class Recruiter {
      * every time — silently ate a third of all attempts.
      */
     inviteOne(force = false, into = null) {
-        // force: host mode invites on its own schedule even while !!recruit is
+        // force: host mode invites on its own schedule even while ,recruit is
         // off. Every eligibility filter below still applies.
         if (!this.enabled && !force) return null;
         // usableChannels() skips banned/excluded rooms, so we don't burn an
@@ -656,7 +656,7 @@ class Recruiter {
             this.bot.send(`INVITE ${target} ${into || this.deps.homeChannel}`);
             // An INVITE is delivered privately to the person invited, so from
             // inside the home channel a working recruiter and a broken one look
-            // exactly alike. Keep the last few so !!recruit can show its work.
+            // exactly alike. Keep the last few so ,recruit can show its work.
             this.recent.unshift({ target, chan, at: Date.now() });
             this.recent.length = Math.min(this.recent.length, 8);
             return { target, chan };
@@ -704,9 +704,9 @@ class Recruiter {
      *
      * The loops ALWAYS run, and each firing asks whether recruiting is on. The
      * previous version returned early when it was off, so the timers were never
-     * created — and since the bot boots before anyone types !!recruit on, the
+     * created — and since the bot boots before anyone types ,recruit on, the
      * toggle flipped a boolean with nothing behind it. It looked enabled and
-     * could only ever act when someone typed !!recruit now by hand.
+     * could only ever act when someone typed ,recruit now by hand.
      *
      * State that can be switched at runtime must not decide whether the
      * machinery exists. It decides what the machinery does when it fires.
@@ -770,10 +770,10 @@ class Recruiter {
         this.loop('invite', FIRST_GAP_MS);
     }
 
-    /** How many each firing sends, so !!recruit can report it truthfully. */
+    /** How many each firing sends, so ,recruit can report it truthfully. */
     get perRound() { return PER_ROUND; }
 
-    /** Roughly how long until the next attempt, for !!recruit to report. */
+    /** Roughly how long until the next attempt, for ,recruit to report. */
     dueIn() {
         if (!this.started) return 'not scheduled';
         if (!this.nextAt) return `up to ${Math.round(MAX_GAP_MS / 60000)}m`;
@@ -784,7 +784,7 @@ class Recruiter {
     stop() {
         Object.values(this.timers).forEach(clearTimeout);
         this.timers = {};
-        clearTimeout(this._allTimer);                  // stop any in-flight !!recruit all drip
+        clearTimeout(this._allTimer);                  // stop any in-flight ,recruit all drip
         this.started = false;
     }
 }

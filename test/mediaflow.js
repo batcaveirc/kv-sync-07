@@ -1,4 +1,4 @@
-// !!img / !!speak through the real bot: the room gets the link; refusals are private.
+// ,img / ,speak through the real bot: the room gets the link; refusals are private.
 const net = require('net'); const { spawn } = require('child_process');
 const out = []; let sock = null;
 const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf = '';
@@ -26,23 +26,23 @@ srv.listen(0, '127.0.0.1', async () => {
   await wait(6000);
   const room = () => out.filter((l) => l.startsWith('PRIVMSG #batcave '));
   out.length = 0;
-  sock.write(':megha!m@h PRIVMSG #batcave :!!img a bat over Mumbai at night\r\n'); await wait(2500);
+  sock.write(':megha!m@h PRIVMSG #batcave :,img a bat over Mumbai at night\r\n'); await wait(2500);
   c('a picture is posted in the room as a link, naming who asked', room().some((l) => /megha.*🎨.*https:\/\/litter\.catbox\.moe\/zz9\.jpg/.test(l)), room().join(' | '));
   c('the link itself is not restyled (still clickable)', room().some((l) => l.includes('https://litter.catbox.moe/zz9.jpg')));
   out.length = 0;
-  sock.write(':megha!m@h PRIVMSG #batcave :!!speak hello everyone\r\n'); await wait(2500);
+  sock.write(':megha!m@h PRIVMSG #batcave :,speak hello everyone\r\n'); await wait(2500);
   c('a voice clip is posted as a link', room().some((l) => /🔊.*https:\/\/litter/.test(l)), room().join(' | '));
   out.length = 0;
-  sock.write(':megha!m@h PRIVMSG #batcave :!!img nude woman\r\n'); await wait(1500);
+  sock.write(':megha!m@h PRIVMSG #batcave :,img nude woman\r\n'); await wait(1500);
   c('an explicit picture outside an adult room is refused privately', !room().length && out.some((l) => /^NOTICE megha :.*adult room/.test(l)), out.join(' | '));
   out.length = 0;
-  sock.write(':megha!m@h PRIVMSG #batcave :!!img a cat\r\n'); await wait(600);
-  sock.write(':megha!m@h PRIVMSG #batcave :!!img a dog\r\n'); await wait(600);
+  sock.write(':megha!m@h PRIVMSG #batcave :,img a cat\r\n'); await wait(600);
+  sock.write(':megha!m@h PRIVMSG #batcave :,img a dog\r\n'); await wait(600);
   // A refused request does not count, so this is her fourth real picture.
-  sock.write(':megha!m@h PRIVMSG #batcave :!!img a fox\r\n'); await wait(2500);
+  sock.write(':megha!m@h PRIVMSG #batcave :,img a fox\r\n'); await wait(2500);
   c('the hourly limit answers privately when used up', out.some((l) => /^NOTICE megha :.*your 3 for this hour/.test(l)), out.filter((l)=>/NOTICE megha/.test(l)).join(' | '));
-  const h = await cmd('megha', '!!help');
-  c('!!help tells normal users about !!img and !!speak', /!!img/.test(h) && /!!speak/.test(h), h);
+  const h = await cmd('megha', ',help');
+  c(',help tells normal users about ,img and ,speak', /,img/.test(h) && /,speak/.test(h), h);
   if (f) console.log(log.slice(-800));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);
 });

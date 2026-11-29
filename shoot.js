@@ -1,5 +1,5 @@
 'use strict';
-// !!shoot — somebody's nick appears as the target, and the room shoots at it.
+// ,shoot — somebody's nick appears as the target, and the room shoots at it.
 //
 // The owner's shape: a name goes up, "shoot" knocks it down, and the target
 // either dies or dodges. A dodge is a MISS, and a miss costs the room — one
@@ -13,7 +13,7 @@
 // owner protects and anyone this game kicked in the last day are never chosen.
 //
 // The other half is mercy, and it is not decoration. A miss announces the loser
-// and gives the room SHOOT_KICK_GRACE_SECS to type "!!shoot spare <nick>". A
+// and gives the room SHOOT_KICK_GRACE_SECS to type ",shoot spare <nick>". A
 // joke that cannot be called off is just a removal with a punchline.
 //
 // No timers in this file on purpose. The bot already sweeps every couple of
@@ -241,7 +241,7 @@ class Shoot {
         const secs = Math.round(GRACE_MS / 1000);
         if (secs <= 0) return;                       // tick() collects it immediately
         this.say(chan, `\x02${victim}\x02 loses by association — ${secs}s to be spared: `
-            + `\x02!!shoot spare ${victim}\x02.`);
+            + `\x02,shoot spare ${victim}\x02.`);
     }
 
     spare(nick, chan, who) {
@@ -287,7 +287,7 @@ class Shoot {
         this.notice(nick, `Shooting board — ${rows.join(' · ')}`);
     }
 
-    /** An !! command. Returns true if this game claimed it. */
+    /** An , command. Returns true if this game claimed it. */
     handle(nick, chan, cmd, args) {
         if (!this.enabled) return false;
         if (cmd === 'endshoot') { this.stop(nick, chan); return true; }
@@ -305,7 +305,7 @@ class Shoot {
             // instead, which is what the rest of this game does.
             if (sub) {
                 this.notice(nick, 'Shoot takes: \x02shoot\x02 (fire) · '
-                    + '\x02!!shoot spare <nick>\x02 · \x02!!shoot end\x02');
+                    + '\x02,shoot spare <nick>\x02 · \x02,shoot end\x02');
                 return true;
             }
             this.fire(nick, chan);

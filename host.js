@@ -1,5 +1,5 @@
 'use strict';
-// !!host — the bot hosts a room like a person would (owner request 2026-11-28).
+// ,host — the bot hosts a room like a person would (owner request 2026-11-28).
 //
 //   "it talks to everyone like a normal human would ... it can invite people to
 //    populate the room once people start talking and the bot does icebreakers
@@ -17,7 +17,7 @@
 //   2. the room had a conversation and it died down       → one icebreaker
 //      pairing two people who were just here
 //   3. people are talking and the room is small           → invite 1-3 people
-//      through the recruiter (same safety filters as !!recruit)
+//      through the recruiter (same safety filters as ,recruit)
 // And it says NOTHING while:
 //   - the conversation is flowing on its own (that is "then it goes quiet")
 //   - any of our bots spoke in the last few minutes (no two hosts talking over
@@ -114,7 +114,7 @@ class Host {
             this.rooms.set(k, {
                 chan, since: this._now(), lastIce: 0, ice: [], lastGreet: 0,
                 // lastInvite 0: the first batch may go out on the first tick, not
-                // 6-12 minutes after !!host on (owner: "its not inviting users?").
+                // 6-12 minutes after ,host on (owner: "its not inviting users?").
                 greetFor: null, lastInvite: 0, inviteGap: this._gap(),
                 invited: 0, greeted: 0, icebreakers: 0, busy: false,
             });
@@ -128,7 +128,7 @@ class Host {
 
     status(chan) {
         const s = this.rooms.get(this._key(chan));
-        if (!s) return 'Host mode is OFF here. !!host on to start.';
+        if (!s) return 'Host mode is OFF here. ,host on to start.';
         const mins = Math.round((this._now() - s.since) / MIN);
         return `Host mode ON for ${mins}m — ${s.icebreakers} icebreakers, ${s.greeted} greetings, `
             + `${s.invited} invited. Right now: ${this._mood(s.chan)}. Invites: ${this._inviteWhy(s)}.`;

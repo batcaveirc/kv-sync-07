@@ -1,5 +1,5 @@
-// #batcave only (owner, 2026-11-29): silent elsewhere until the owner's !!ai on;
-// !!ai and !!mod take a #room from anywhere.
+// #batcave only (owner, 2026-11-29): silent elsewhere until the owner's ,ai on;
+// ,ai and ,mod take a #room from anywhere.
 const net = require('net'); const { spawn } = require('child_process');
 const out = []; let sock = null;
 const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf = '';
@@ -30,14 +30,14 @@ srv.listen(0, '127.0.0.1', async () => {
   out.length = 0;
   sock.write(':megha!m@h PRIVMSG #emoji :Dracula hello there\r\n'); await wait(6000);
   c('the emoji room (a home room) gets nothing by default', posted('#emoji').length === 0, posted('#emoji').join(' | '));
-  c('a mod cannot switch a room on', /Owner only/.test(await cmd('lucifer', '!!ai on #emoji')));
-  c('the owner can, from #batcave: !!ai on #emoji', /AI in #emoji: ON/.test(await cmd('boss', '!!ai on #emoji')));
+  c('a mod cannot switch a room on', /Owner only/.test(await cmd('lucifer', ',ai on #emoji')));
+  c('the owner can, from #batcave: ,ai on #emoji', /AI in #emoji: ON/.test(await cmd('boss', ',ai on #emoji')));
   out.length = 0;
   sock.write(':megha!m@h PRIVMSG #emoji :Dracula hello again\r\n'); await wait(6000);
   c('…and now it may speak there', posted('#emoji').length >= 1, out.filter((l) => /#emoji/.test(l)).join(' | '));
-  c('!!ai off #emoji silences it again', /AI in #emoji: OFF/.test(await cmd('boss', '!!ai off #emoji')));
-  c('!!mod off #emoji switches moderation off for that room only', /Moderation in #emoji: OFF/.test(await cmd('boss', '!!mod off #emoji')));
-  c('!!mod on #elsewhere on a room I am not in says how', /!!join #elsewhere first/.test(await cmd('boss', '!!mod on #elsewhere')));
+  c(',ai off #emoji silences it again', /AI in #emoji: OFF/.test(await cmd('boss', ',ai off #emoji')));
+  c(',mod off #emoji switches moderation off for that room only', /Moderation in #emoji: OFF/.test(await cmd('boss', ',mod off #emoji')));
+  c(',mod on #elsewhere on a room I am not in says how', /,join #elsewhere first/.test(await cmd('boss', ',mod on #elsewhere')));
   if (f) console.log(log.slice(-800));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);
 });

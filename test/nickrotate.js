@@ -130,13 +130,13 @@ server.listen(0, '127.0.0.1', () => {
 
         console.log('— asking for a change —');
         let n = notices();
-        say('!!nick status');
+        say(',nick status');
         await waitFor('status', () => /Rotation (on|off)/.test(saidSince(n)));
         c('it reports rotation is on, and the pool it may use',
           /Rotation on/.test(saidSince(n)) && /Nosferatu/.test(saidSince(n)),
           saidSince(n).slice(-160) || '(said nothing)');
 
-        say('!!nick now');
+        say(',nick now');
         await waitFor('first NICK', () => nickLines.length >= 1);
         // CHANGED ON PURPOSE 2026-10-09: a bare pool name ("Mortis") belonged to
         // a registered user and got the bot G-lined. Every rotation now carries
@@ -161,14 +161,14 @@ server.listen(0, '127.0.0.1', () => {
 
         // The retry is the SAME rotation, so it must not have spent two of the
         // hour's two. If it had, this next one would be refused.
-        say('!!nick now');
+        say(',nick now');
         await waitFor('second rotation', () => nickLines.length >= 3);
         c('the retry did not count as a second rotation against the cap',
           nickLines.length === 3, `NICKs: ${JSON.stringify(nickLines)}`);
 
         console.log('\n— the cap —');
         n = notices();
-        say('!!nick now');
+        say(',nick now');
         // Wait for the ACTUAL words, not for "a notice arrived". Dracula paces
         // its output at roughly two lines a second, so the previous command's
         // reply is often still in the queue — counting notices reads that one
@@ -179,7 +179,7 @@ server.listen(0, '127.0.0.1', () => {
           `${nickLines.length} NICKs sent; said: ${saidSince(n).slice(-140)}`);
 
         n = notices();
-        say('!!nick status');
+        say(',nick status');
         await waitFor('status2', () => new RegExp(`Wearing .?${wearing}`).test(saidSince(n)));
         c('and it knows which name it is wearing',
           new RegExp(`Wearing .?${wearing}`).test(saidSince(n)),

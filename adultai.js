@@ -1,5 +1,5 @@
 'use strict';
-// AI for rooms the owner switched to adult mode (!!nsfw on).
+// AI for rooms the owner switched to adult mode (,nsfw on).
 //
 // Groq and Gemini have content filters that refuse explicit chat whatever the
 // prompt says. These three serve uncensored models, tried in order; each is
@@ -41,7 +41,7 @@ function benchMs(status) {
     return 3 * 60000;
 }
 
-/** Which adult providers have a key at all (for !!aicheck and the startup log). */
+/** Which adult providers have a key at all (for ,aicheck and the startup log). */
 function configured() { return PROVIDERS.filter((p) => p.key()).map((p) => p.name); }
 
 /**
@@ -90,7 +90,7 @@ async function adultChat(body, deps = {}) {
 }
 
 /**
- * !!aicheck: ask EACH adult provider on its own, so a missing key, no credit
+ * ,aicheck: ask EACH adult provider on its own, so a missing key, no credit
  * (402) or a dead model shows its real status instead of being hidden by the
  * next one answering. Never prints the key.
  */

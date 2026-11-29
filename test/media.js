@@ -1,4 +1,4 @@
-// !!img / !!speak (owner, 2026-11-29): Cloudflare picture or Groq voice,
+// ,img / ,speak (owner, 2026-11-29): Cloudflare picture or Groq voice,
 // uploaded to Litterbox and posted as a link; minors never; limits hold.
 const M = require('../media');
 let f = 0;

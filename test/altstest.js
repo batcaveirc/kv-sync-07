@@ -21,8 +21,8 @@ c('and from WHO replies', /rememberHost\(params\[5\]/.test(src));
 c('and from WHOWAS, which reaches past a disconnect', /command === '314'/.test(src),
   'a name change to escape a warning is exactly when the person has just left');
 
-console.log('\n— !!info —');
-// !!info was trimmed on the owner's request ("just the things I'm looking
+console.log('\n— ,info —');
+// ,info was trimmed on the owner's request ("just the things I'm looking
 // for, not the full description"); the alts line now reads "same host
 // also:" rather than the old "also seen on this connection". Same feature,
 // shorter wording.
@@ -103,7 +103,7 @@ console.log('\n— what the server will and will not answer —');
 c('USERHOST replies are parsed', /command === '302'/.test(src));
 c('the +/- away marker is stripped', /=\[\+-\]/.test(src) || /\[\+-\]/.test(src),
   'the reply is "nick=+user@host" or "nick=-user@host"');
-c('!!info asks for it', /send\(`USERHOST \$\{who\}`\)/.test(src));
+c(',info asks for it', /send\(`USERHOST \$\{who\}`\)/.test(src));
 c('and the impossibility is written down', /oper-only here/.test(src),
   'so nobody re-derives it by trying WHO masks again');
 {

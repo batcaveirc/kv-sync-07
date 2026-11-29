@@ -1,6 +1,6 @@
 // If GitHub refuses the save, NOTHING is removed from the channel.
 // The ban list kept on GitHub (owner, 2026-11-29): import the channel's bans, save,
-// THEN clear them; kick matching joiners; !!trust add lifts an entry.
+// THEN clear them; kick matching joiners; ,trust add lifts an entry.
 // kicks them on arrival — by nick or by host — and ignores flags from strangers.
 const net = require('net'); const { spawn } = require('child_process');
 const out = []; let sock = null;
@@ -34,7 +34,7 @@ srv.listen(0, '127.0.0.1', async () => {
   const kicked = (n) => out.some((l) => new RegExp(`^KICK #batcave ${n} `).test(l));
   await wait(7000);
   out.length = 0;
-  sock.write(':boss!b@h PRIVMSG #batcave :!!banlist import\r\n'); await wait(4000);
+  sock.write(':boss!b@h PRIVMSG #batcave :,banlist import\r\n'); await wait(4000);
   c('nothing is cleared from the channel when the save fails', !out.some((l) => /^MODE #batcave -b/.test(l)), out.filter((l)=>/MODE/.test(l)).join(' | '));
   c('and the owner is told why', out.some((l) => /^NOTICE boss :.*NOT saved to GitHub.*lacks permission.*nothing was removed/.test(l)), out.filter((l)=>/NOTICE boss/.test(l)).join(' | '));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); if (f) console.log(log.split("\n").filter(l=>!/AI layer|Nick rotation|Pollinations/.test(l)).slice(-25).join("\n")); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);

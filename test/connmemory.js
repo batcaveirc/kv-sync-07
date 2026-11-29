@@ -22,7 +22,7 @@ c('only on a BAN, never a kick', !/rememberOffendingHost/.test(src.slice(src.ind
 c('never an uncloaked address',
   /IP-shaped host|not a raw address/.test(src) && src.includes('rememberOffendingHost'),
   'an IP-shaped host means the cloak had not applied and the range is shared');
-c('and the mods are told how to undo it', /!!untrust del/.test(src));
+c('and the mods are told how to undo it', /,untrust del/.test(src));
 
 console.log('\n— the watcher follows a person between rooms —');
 c('sightings carry the connection', /rememberHost\(nick, host\)/.test(wsrc));

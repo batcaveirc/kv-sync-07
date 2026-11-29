@@ -1,5 +1,5 @@
 // The ban list kept on GitHub (owner, 2026-11-29): import the channel's bans, save,
-// THEN clear them; kick matching joiners; !!trust add lifts an entry.
+// THEN clear them; kick matching joiners; ,trust add lifts an entry.
 // kicks them on arrival — by nick or by host — and ignores flags from strangers.
 const net = require('net'); const { spawn } = require('child_process');
 const out = []; let sock = null;
@@ -34,13 +34,18 @@ srv.listen(0, '127.0.0.1', async () => {
   await wait(7000);
   c('the saved list is loaded at start', /\[BANLIST\] 1 entry loaded/.test(log), log.slice(0, 400));
   out.length = 0;
-  sock.write(':boss!b@h PRIVMSG #batcave :!!banlist import\r\n'); await wait(4000);
+  sock.write(':boss!b@h PRIVMSG #batcave :,banlist import\r\n'); await wait(4000);
   const writes = log.split('\n').filter((l) => /\[GHSTUB\] PATCH/.test(l));
   c('the plain bans are saved to GitHub', writes.length >= 1 && /bad\.one/.test(writes[0]) && /spammer/.test(writes[0]), writes.join(' | '));
   c('redirects and extbans are NOT moved', !/R:riya|muted\.host/.test(writes.join(' ')));
   const cleared = out.filter((l) => /^MODE #batcave -b+ /.test(l)).join(' ');
   c('only after saving, the plain bans are cleared from the channel', /\*!\*@bad\.one/.test(cleared) && /spammer!\*@\*/.test(cleared), cleared);
   c('redirects and extbans stay in the channel', !/R:riya|muted/.test(cleared));
+  // 2026-11-29: the import's own -b lines were read as a moderator lifting each
+  // ban and 197 AKICK entries were deleted. Never again.
+  await wait(3000);
+  c('clearing them never deletes anything from ChanServ AKICK', !out.some((l) => /AKICK #batcave DEL/i.test(l)),
+    out.filter((l) => /AKICK/.test(l)).join(' | '));
   c('the owner gets a summary', out.some((l) => /^NOTICE boss :.*Ban list: 4 found.*2 new saved.*2 left in the channel/.test(l)), out.filter((l)=>/NOTICE boss/.test(l)).join(' | '));
   out.length = 0;
   sock.write(':troll!t@bad.one JOIN #batcave * :x\r\n'); await wait(2500);
@@ -48,12 +53,12 @@ srv.listen(0, '127.0.0.1', async () => {
   sock.write(':riya!r@bad.one JOIN #batcave * :x\r\n'); await wait(2500);
   c('a trusted regular is never kicked by it', !kicked('riya'));
   out.length = 0;
-  sock.write(':boss!b@h PRIVMSG #batcave :!!trust add *!*@bad.one\r\n'); await wait(2500);
-  c('!!trust add <mask> lifts it from the list', out.some((l) => /Lifted from the ban list: \*!\*@bad\.one/.test(l)), out.filter((l)=>/NOTICE boss/.test(l)).join(' | '));
+  sock.write(':boss!b@h PRIVMSG #batcave :,trust add *!*@bad.one\r\n'); await wait(2500);
+  c(',trust add <mask> lifts it from the list', out.some((l) => /Lifted from the ban list: \*!\*@bad\.one/.test(l)), out.filter((l)=>/NOTICE boss/.test(l)).join(' | '));
   out.length = 0;
   sock.write(':troll!t@bad.one JOIN #batcave * :x\r\n'); await wait(2500);
   c('…and they can come back in', !kicked('troll'));
-  c('a normal user cannot see or use it', /Access denied/.test(await (async () => { out.length = 0; sock.write(':pinto!p@h PRIVMSG #batcave :!!banlist\r\n'); await wait(1200); return out.join(' '); })()));
+  c('a normal user cannot see or use it', /Access denied/.test(await (async () => { out.length = 0; sock.write(':pinto!p@h PRIVMSG #batcave :,banlist\r\n'); await wait(1200); return out.join(' '); })()));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); if (f) console.log(log.split("\n").filter(l=>!/AI layer|Nick rotation|Pollinations/.test(l)).slice(-25).join("\n")); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);
 });
 setTimeout(() => { console.log('timeout'); process.exit(1); }, 60000);

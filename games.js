@@ -5,7 +5,7 @@
 // hangman and scramble to follow on the same shape.
 //
 // Two entry points, mirroring findit's:
-//   handle(nick, chan, cmd, args)  — an !! command (starts/stops a game)
+//   handle(nick, chan, cmd, args)  — an , command (starts/stops a game)
 //   onMessage(nick, chan, text)    — a plain line, checked as a guess while a
 //                                    game is live in the games room
 //
@@ -30,7 +30,7 @@ class Games {
 
     say(msg) { this.bot.say(this.room, msg); }
 
-    /** An !! command. Returns true if we handled it. */
+    /** An , command. Returns true if we handled it. */
     handle(nick, chan, cmd, args) {
         if (cmd === 'endgame' || cmd === 'endguess') {
             if (!this.isGameChannel(chan)) return false;
@@ -55,7 +55,7 @@ class Games {
         const answer = 1 + Math.floor(Math.random() * 100);
         this.numguess.set(key, { answer, tries: 0, by: nick });
         this.say(`\x02Number guess!\x03 I'm thinking of a number from 1 to 100. `
-            + `Type your guesses — I'll say higher or lower. \x02!!endgame\x03 to stop.`);
+            + `Type your guesses — I'll say higher or lower. \x02,endgame\x03 to stop.`);
         return true;
     }
 

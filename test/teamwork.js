@@ -203,13 +203,13 @@ const api = vm.runInNewContext(script, { process, Map, Set, Date, JSON, console 
 
 api.rememberLine('Shweta0', 'my knee hurts after yesterdays run, going to rest');
 api.rememberLine('Shweta0', 'ok');                               // too short
-api.rememberLine('Shweta0', '!!help');                           // command
+api.rememberLine('Shweta0', ',help');                           // command
 api.rememberLine('Shweta0', 'https://example.com');              // URL-only
 api.rememberLine('Shweta0', 'feeling a bit better this morning');
 let got = api.state.userMemory.get('shweta0') || [];
 c('notable lines kept', got.length === 2, `got ${got.length}: ${got.map(e => e.text).join(' | ')}`);
 c('short line skipped', !got.some(e => e.text === 'ok'));
-c('command skipped', !got.some(e => e.text.startsWith('!!')));
+c('command skipped', !got.some(e => e.text.startsWith(',')));
 c('URL-only skipped', !got.some(e => e.text.startsWith('http')));
 
 // Bounded ring

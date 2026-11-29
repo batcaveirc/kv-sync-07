@@ -1,4 +1,4 @@
-# !!Findit — a hidden-traitor game built for a chatroom
+# ,Findit — a hidden-traitor game built for a chatroom
 
 Design for review. **Nothing built or pushed yet.**
 
@@ -63,16 +63,16 @@ and crewmates learn to travel in pairs. Being alone becomes a real risk, and
 
 The body sits in the compartment where it happened. Anyone already there, or who
 joins afterwards, gets a private NOTICE: *"You find NICK's body here."* They then
-choose whether to `!!report` — or stay quiet, which is itself a tell.
+choose whether to `,report` — or stay quiet, which is itself a tell.
 
-### `!!break` — sabotage, alien only
+### `,break` — sabotage, alien only
 
-`!!break <room>` disables a compartment. In a chatroom "broken" should be
+`,break <room>` disables a compartment. In a chatroom "broken" should be
 something you can *see*, so Dracula sets the channel **`+m` (moderated)**:
 nobody can speak in that room until it is repaired. Tasks there are blocked.
 
 - The break is announced shipwide, but **not who caused it**.
-- Any crewmate goes to that room and types `!!fix` to repair it (`-m`).
+- Any crewmate goes to that room and types `,fix` to repair it (`-m`).
 - 90-second cooldown, and only one break at a time.
 - **Critical break** (Reactor or Oxygen): if not repaired within 90 seconds, the
   aliens win. This is the alien's clock and the reason crew must split up —
@@ -95,27 +95,27 @@ freely with no living player able to read it.
 
 ### Movement
 
-`!!go <room>` in the game room. Dracula removes you from your current
+`,go <room>` in the game room. Dracula removes you from your current
 compartment and invites you to the new one, so **moving is a single action for
 the player** — otherwise six rooms means constant manual `/join` and `/part`,
 which is miserable on a phone.
 
 ### Tasks
 
-Each crewmate gets 3 tasks tied to specific compartments. `!!fix` in the right
+Each crewmate gets 3 tasks tied to specific compartments. `,fix` in the right
 room starts a 15-second micro-challenge: repeat a code, put wire colours in
 order, unscramble a word.
 
-**The alien gets a fake list of the same shape.** Their `!!tasks` looks normal
-and their `!!fix` looks identical in public — it simply never counts.
+**The alien gets a fake list of the same shape.** Their `,tasks` looks normal
+and their `,fix` looks identical in public — it simply never counts.
 
 ### Meetings and voting
 
-`!!report` (on a body) or `!!meeting` (once per player per game) pulls everyone
+`,report` (on a body) or `,meeting` (once per player per game) pulls everyone
 back to Cafeteria.
 
 - 90 seconds of discussion, then 45 seconds of voting.
-- `!!vote <nick>` or `!!vote skip`. Majority ejects; a tie skips.
+- `,vote <nick>` or `,vote skip`. Majority ejects; a tie skips.
 - Votes are private until the reveal, so nobody can pile on late.
 - Ghosts cannot vote or speak.
 
@@ -129,7 +129,7 @@ back to Cafeteria.
 
 - Auto-moderation is suspended in the game room and every compartment, so nobody
   is kicked mid-round by mistake.
-- `!!mod on|off` is a separate master switch, usable any time.
+- `,mod on|off` is a separate master switch, usable any time.
 - Two things stay on: **severe words** (slurs/hate) and **kick protection** for
   whitelisted users. Neither is a "kicked by mistake" risk.
 
@@ -154,8 +154,8 @@ back to Cafeteria.
    channel within seconds is exactly its trigger, so it would set `+i` and stop
    the game dead. Game channels must be exempt.
 2. **`+m` for a "broken" room makes repair impossible.** A moderated channel
-   silences everyone, so nobody can type `!!fix` in the room they are supposed
-   to be fixing. Either repair from the game room (`!!fix reactor`), or Dracula
+   silences everyone, so nobody can type `,fix` in the room they are supposed
+   to be fixing. Either repair from the game room (`,fix reactor`), or Dracula
    voices whoever walks into a broken room. **This is a hard contradiction in
    my own design above and has to change.**
 3. **Auto-voice fires in every opped channel.** Whitelisted players would get
@@ -180,7 +180,7 @@ back to Cafeteria.
   pressure to sabotage.
 - **Alien disconnects.** Currently undefined. Simplest: crew wins.
 - **Player reconnects.** Rejoining should re-invite them to where they were.
-- **`!!players`** — who is alive, from anywhere.
+- **`,players`** — who is alive, from anywhere.
 - **First-minute kill protection**, so the game does not end 20 seconds in.
 
 ## Free wins the medium hands us
@@ -211,7 +211,7 @@ back to the 60-word filter which is the layer doing most of the work anyway.
 
 | Question | Decision | Why |
 |---|---|---|
-| Broken room | **Not `+m`.** Marked broken in state, channel topic shows `⚠ BROKEN`, repaired by `!!fix` inside it | `+m` silences the very people who must type `!!fix` |
+| Broken room | **Not `+m`.** Marked broken in state, channel topic shows `⚠ BROKEN`, repaired by `,fix` inside it | `+m` silences the very people who must type `,fix` |
 | `+m` | Used **only during a vote**, voicing the living | Server-enforced silence for the dead at the one moment it matters |
 | Raid guard | **Off in game channels** | 12 players joining at once is precisely its trigger |
 | Auto-voice | **Off in game channels** | MODE spam, and it would privilege whitelisted players |
@@ -222,7 +222,7 @@ back to the 60-word filter which is the layer doing most of the work anyway.
 | Kill rule | Alien and victim **alone** in a compartment | The medium shows everyone present; the whole game hangs on this |
 | First 60s | **No kills** | Stops a round ending twenty seconds in |
 | Players | 4-12, second alien at 10+ | |
-| Who starts | Anyone, one game at a time, 10-minute cooldown; admins `!!endgame` | Keeps it fun without letting it interrupt constantly |
+| Who starts | Anyone, one game at a time, 10-minute cooldown; admins `,endgame` | Keeps it fun without letting it interrupt constantly |
 | Meeting room | `#🅱🅰🆃🅲🅰🆅🅴` | Discussion happens where the room already talks |
 | Task board | Game room topic: `Tasks 7/15 · 6 alive` | Free persistent HUD |
 | Alts | Two nicks from one host cannot both join | `hostOf` already knows |
@@ -244,7 +244,7 @@ What is actually available:
 - **Alt detection is free** — one host cannot hold two seats in a game.
 - **Keep rounds short.** A 15-minute round gives little room to coordinate
   privately, and the task clock rewards playing over scheming.
-- **`!!endgame`** — an admin can void a round that was obviously spoiled.
+- **`,endgame`** — an admin can void a round that was obviously spoiled.
 
 Design so cheating is *unrewarding* rather than pretending it is impossible:
 the crew's main win condition is finishing tasks, which no amount of DMing does

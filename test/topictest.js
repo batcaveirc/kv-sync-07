@@ -3,11 +3,11 @@ const sent=[]; const bot={send:(l)=>sent.push(l), say(){}, notice(){}, nick:'Dra
 const g = new FindIt(bot);
 let fails=0; const c=(n,ok,d='')=>{if(!ok)fails++;console.log(`  [${ok?'PASS':'FAIL'}] ${n}${!ok&&d?' — '+d:''}`);};
 
-g.rememberTopic('Welcome to the BatCave. Type !!help. Be civil.');
-c('the room topic is remembered', g.savedTopic === 'Welcome to the BatCave. Type !!help. Be civil.');
+g.rememberTopic('Welcome to the BatCave. Type ,help. Be civil.');
+c('the room topic is remembered', g.savedTopic === 'Welcome to the BatCave. Type ,help. Be civil.');
 g.rememberTopic('Findit 3 · Tasks 1/5 · 4 alive');
 c('our own scoreboard never overwrites it',
-  g.savedTopic === 'Welcome to the BatCave. Type !!help. Be civil.', g.savedTopic);
+  g.savedTopic === 'Welcome to the BatCave. Type ,help. Be civil.', g.savedTopic);
 
 g.room = '#batcave'; g.players = new Map();
 sent.length = 0;

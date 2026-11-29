@@ -1,4 +1,4 @@
-// Everything the bot can DO must be findable in !!help.
+// Everything the bot can DO must be findable in ,help.
 //
 // everycommand.js checks the other direction — that nothing advertised is dead.
 // This is the direction that actually bit: the owner went looking for FindIt and
@@ -40,15 +40,15 @@ const fromGames = new Set([...gamesSrc.matchAll(/cmd [=!]== '([a-z0-9]+)'/g)].ma
 // a game that exists but is advertised nowhere cannot ship again.
 const fromShoot = new Set([...shootSrc.matchAll(/cmd === '([a-z0-9]+)'/g)].map((m) => m[1]));
 
-// ── what !!help advertises ──────────────────────────────────────────────────
+// ── what ,help advertises ──────────────────────────────────────────────────
 const helpBody = src.slice(src.indexOf("case 'help': {"), src.indexOf("case 'seen': {"));
-const advertised = new Set([...helpBody.matchAll(/!!([a-z0-9]+)/g)].map((m) => m[1]));
+const advertised = new Set([...helpBody.matchAll(/(?:(?<=\\x02)|(?<![\w,])),([a-z0-9]+)/g)].map((m) => m[1]));
 
 // Deliberately not advertised, each with a reason. Anything NOT on this list and
 // not in help is a failure — that is the point.
 const UNLISTED = new Map([
     ['help', 'it is the help itself'],
-    ['whitelist', 'a deprecation notice that points at !!trust; advertising it twice is noise'],
+    ['whitelist', 'a deprecation notice that points at ,trust; advertising it twice is noise'],
     ['endgame', 'an operator ending a round; reachable but not worth a line'],
     ['endguess', 'alias of endgame'],
     ['guessnumber', 'alias of numguess, which is advertised'],
@@ -64,34 +64,34 @@ const UNLISTED = new Map([
     ['break', 'announced by the round in progress'],
     ['players', 'announced by the round in progress'],
     ['start', 'announced by the round in progress'],
-    ['endshoot', 'an operator stopping the shooting game; !!shoot end does the same and is advertised'],
+    ['endshoot', 'an operator stopping the shooting game; ,shoot end does the same and is advertised'],
 ]);
 
 const all = new Set([...fromSwitch, ...fromFun, ...fromGame, ...fromGames, ...fromShoot]);
 console.log(`— ${all.size} commands across ${[fromSwitch.size, fromFun.size, fromGame.size, fromGames.size, fromShoot.size].join(' + ')} surfaces —`);
 
 const missing = [...all].filter((cmd) => !advertised.has(cmd) && !UNLISTED.has(cmd)).sort();
-c('every command the bot answers is in !!help',
+c('every command the bot answers is in ,help',
   missing.length === 0,
-  `not advertised: ${missing.map((m) => '!!' + m).join(' ')}`);
+  `not advertised: ${missing.map((m) => ',' + m).join(' ')}`);
 
 // The reverse, so help cannot advertise something that does not exist. This is
 // what everycommand.js drives live; here it is the cheap static half.
 const ghosts = [...advertised].filter((cmd) => !all.has(cmd)).sort();
-c('and nothing in !!help is missing a handler',
-  ghosts.length === 0, `advertised with no handler: ${ghosts.map((g) => '!!' + g).join(' ')}`);
+c('and nothing in ,help is missing a handler',
+  ghosts.length === 0, `advertised with no handler: ${ghosts.map((g) => ',' + g).join(' ')}`);
 
 console.log('\n— the spoken orders are documented too —');
-// These take no "!!", so they cannot be found by searching help for one.
+// These take no ",", so they cannot be found by searching help for one.
 const helpText = helpBody.replace(/\s+/g, ' ');
 const undocumented = [...spokenVerbs].filter((v) => !new RegExp(`\\b${v}\\b`).test(helpText)).sort();
-c('every spoken verb appears in !!help', undocumented.length === 0,
+c('every spoken verb appears in ,help', undocumented.length === 0,
   `not documented: ${undocumented.join(' ')}`);
-c('and help says they need no !!', /no !!|Plain English/i.test(helpText),
-  'somebody reading help will otherwise type !!kick, which does not exist');
-c('none of them is advertised WITH a !!',
+c('and help says they need no prefix', /no prefix|Plain English/i.test(helpText),
+  'somebody reading help will otherwise type ,kick, which does not exist');
+c('none of them is advertised WITH a ,',
   ![...spokenVerbs].some((v) => advertised.has(v)),
-  [...spokenVerbs].filter((v) => advertised.has(v)).map((v) => '!!' + v).join(' ')
+  [...spokenVerbs].filter((v) => advertised.has(v)).map((v) => ',' + v).join(' ')
     + ' — advertised and dead is the bug this file exists to prevent');
 
 console.log('\n— the three surfaces are all still there —');
@@ -105,13 +105,13 @@ c('FindIt itself is advertised', advertised.has('findit'),
   'the owner went looking for it and it was not there');
 // A name is not an instruction. The shooting game is played in the room, its
 // mercy window is a subcommand, and its stop command is a subcommand too — none
-// of which a person can guess from the word "!!shoot".
+// of which a person can guess from the word ",shoot".
 c('and help says how to play it', /type \\x02shoot\\x02 to fire/.test(helpBody),
   'a game whose only instruction is its own name is not playable');
-c('and how to call a loss off', /!!shoot spare/.test(helpBody),
+c('and how to call a loss off', /,shoot spare/.test(helpBody),
   'the spare window is announced in the room, but a moderator reads help first');
-c('and how to stop it', /!!shoot end/.test(helpBody),
-  'the UNLISTED entry for !!endshoot says this is advertised — so it has to be');
+c('and how to stop it', /,shoot end/.test(helpBody),
+  'the UNLISTED entry for ,endshoot says this is advertised — so it has to be');
 
 console.log('\n— help stays readable —');
 // IRC drops a line past ~512 bytes and the bot chunks at 380, so a help line
@@ -151,7 +151,7 @@ c('the default page is short',
   (defaultPage.match(/reply\(/g) || []).length <= 3,
   `${(defaultPage.match(/reply\(/g) || []).length} lines — it was ten, and that was the problem`);
 c('with the rest behind subtopics',
-  /!!help fun/.test(helpBody) && /!!help mods/.test(helpBody));
+  /,help fun/.test(helpBody) && /,help mods/.test(helpBody));
 c('and the topic says it too, for anyone who never runs help',
   /private notice, not in the room/.test(src),
   'one permanent place to say it, rather than a line after every command');
@@ -195,12 +195,12 @@ c('but shazam is still there for trusted regulars',
   /function shazam/.test(src) && /isTrusted/.test(src));
 
 console.log('\n— and where it may ask for access —');
-// !!join pushes a room into config.channels, so isOurChannel() became true for
-// anywhere a moderator sent the bot. "!!join #channel" — a placeholder typed
+// ,join pushes a room into config.channels, so isOurChannel() became true for
+// anywhere a moderator sent the bot. ",join #channel" — a placeholder typed
 // literally — had it demand founder flags on a room nobody owns.
 c('entitlement is limited to the rooms configured at STARTUP',
   /homeChannels\.has\(chanKey\(chan\)\)/.test(src),
-  'isOurChannel() grows every time somebody runs !!join');
+  'isOurChannel() grows every time somebody runs ,join');
 c('and that set is frozen when the bot starts',
   /const homeChannels = new Set\(config\.channels\.map\(chanKey\)\)/.test(src));
 

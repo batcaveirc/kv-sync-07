@@ -2,10 +2,10 @@
 //
 // Live, from the owner's log:
 //
-//   14:16:12  [NOTICE] ...the whole !!help listing...      <- worked
-//   14:16:24  <Vikram> !!recruit on                        <- nothing, ever
+//   14:16:12  [NOTICE] ...the whole ,help listing...      <- worked
+//   14:16:24  <Vikram> ,recruit on                        <- nothing, ever
 //   14:26:50  <jk> sale kutte / harami / chootiye ...       <- no moderation at all
-//   18:23:55  <Vikram> !!help                              <- still nothing
+//   18:23:55  <Vikram> ,help                              <- still nothing
 //
 // It was receiving the whole time, so the stale-connection watchdog never fired:
 // the room was busy, lastRx stayed fresh, and nothing looked wrong. It could not
@@ -85,9 +85,9 @@ srv.listen(0, '127.0.0.1', async () => {
 
     console.log('\n— and a command still gets through —');
     out.length = 0;
-    sock.write(':Vikram!v@h PRIVMSG #batcave :!!help\r\n');
+    sock.write(':Vikram!v@h PRIVMSG #batcave :,help\r\n');
     await wait(6000);
-    c('!!help is answered while the churn continues',
+    c(',help is answered while the churn continues',
       out.some((l) => /^(NOTICE|PRIVMSG) Vikram :/.test(l)),
       out.filter((l) => /^(NOTICE|PRIVMSG)/.test(l)).join(' | ').slice(0, 200)
         || '(silence — starved behind the urgent queue, exactly as it was live)');
@@ -104,7 +104,7 @@ srv.listen(0, '127.0.0.1', async () => {
     }
     out.length = 0;
     const askedAt = Date.now();
-    sock.write(':Vikram!v@h PRIVMSG #batcave :!!status\r\n');
+    sock.write(':Vikram!v@h PRIVMSG #batcave :,status\r\n');
     let ackAt = 0;
     for (let i = 0; i < 100 && !ackAt; i += 1) {
         if (out.some((l) => /^(NOTICE|PRIVMSG) Vikram :/.test(l))) { ackAt = Date.now(); break; }

@@ -21,7 +21,7 @@
 // Note what is deliberately NOT here: nothing makes the bot insist it is human.
 // A flat denial reads worse than a deflection, and behaviour is what convinces
 // anybody — a character people enjoy is achievable, passing a Turing test in a
-// room that can see it run !! commands is not.
+// room that can see it run , commands is not.
 
 /**
  * The last few lines of the room, as a transcript the model can follow.

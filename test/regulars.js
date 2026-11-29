@@ -107,7 +107,7 @@ srv.listen(0, '127.0.0.1', async () => {
       out.filter((l) => /FLAGS #batcave-trust/.test(l)).join(' | ') || '(never promoted)');
     c('telling a moderator it was DAYS, and how to undo it',
       out.some((l) => /separate days/.test(plain(l)) && /aishwarya/i.test(l))
-        && out.some((l) => /!!trust del aishwarya/i.test(plain(l))),
+        && out.some((l) => /,trust del aishwarya/i.test(plain(l))),
       out.filter((l) => /TRUST/.test(plain(l))).map(plain).join(' | ') || '(nobody told)');
 
     console.log('\n— and what it refuses —');

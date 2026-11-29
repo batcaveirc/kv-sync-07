@@ -1,4 +1,4 @@
-// !!host on|off through the real bot, any capitalisation ("!!Host on").
+// ,host on|off through the real bot, any capitalisation (",Host on").
 const net = require('net'); const { spawn } = require('child_process');
 const out = []; let sock = null;
 const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf = '';
@@ -24,17 +24,17 @@ srv.listen(0, '127.0.0.1', async () => {
   const cmd = async (who, t) => { out.length = 0; sock.write(`:${who}!u@h PRIVMSG #batcave :${t}\r\n`); await wait(1200);
     return out.filter((l) => l.startsWith(`NOTICE ${who}`)).join(' | '); };
   await wait(6000);
-  c('host mode is already ON at login, before anyone types anything', /Host mode ON for/.test(await cmd('boss', '!!host status')));
-  c('"!!Host on" switches it on', /Host mode ON/.test(await cmd('boss', '!!Host on')));
-  c('"!!host status" reports it', /Host mode ON for/.test(await cmd('boss', '!!host status')));
-  c('status says why invites are or are not going out', /Invites: /.test(await cmd('boss', '!!host status')));
+  c('host mode is already ON at login, before anyone types anything', /Host mode ON for/.test(await cmd('boss', ',host status')));
+  c('",Host on" switches it on', /Host mode ON/.test(await cmd('boss', ',Host on')));
+  c('",host status" reports it', /Host mode ON for/.test(await cmd('boss', ',host status')));
+  c('status says why invites are or are not going out', /Invites: /.test(await cmd('boss', ',host status')));
   c('a channel mod cannot switch off what the owner switched on',
-    /only the owner can switch it off/.test(await cmd('lucifer', '!!host off')));
-  c('"!!HOST OFF" from the owner switches it off', /Host mode OFF/.test(await cmd('boss', '!!HOST OFF')));
-  c('a mod can switch it on and off when the owner did not', /Host mode ON/.test(await cmd('lucifer', '!!host on'))
-    && /Host mode OFF/.test(await cmd('lucifer', '!!host off')));
-  c('a non-mod is refused', /Access denied/.test(await cmd('megha', '!!host on')));
-  c('and it is listed in !!help', /!!host on\|off\|status/.test(require('fs').readFileSync(__dirname + '/../action-bot.js', 'utf8')));
+    /only the owner can switch it off/.test(await cmd('lucifer', ',host off')));
+  c('",HOST OFF" from the owner switches it off', /Host mode OFF/.test(await cmd('boss', ',HOST OFF')));
+  c('a mod can switch it on and off when the owner did not', /Host mode ON/.test(await cmd('lucifer', ',host on'))
+    && /Host mode OFF/.test(await cmd('lucifer', ',host off')));
+  c('a non-mod is refused', /Access denied/.test(await cmd('megha', ',host on')));
+  c('and it is listed in ,help', /,host on\|off\|status/.test(require('fs').readFileSync(__dirname + '/../action-bot.js', 'utf8')));
   if (f) console.log(log.slice(-800));
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); bot.kill('SIGKILL'); process.exit(f ? 1 : 0);
 });

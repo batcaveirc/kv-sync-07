@@ -23,7 +23,7 @@
 //   - can be read back, which a secret cannot
 //
 // So: one registered channel whose access list IS the whitelist. Adding
-// somebody is `!!trust add nick`; removing them is `!!trust del nick`; and both
+// somebody is `,trust add nick`; removing them is `,trust del nick`; and both
 // stick without a deploy.
 //
 // The secrets remain the fallback. If no trust channel is configured, or
@@ -245,7 +245,7 @@ class TrustList {
     /**
      * ChanServ refusing a write we just made.
      *
-     * This existed as a silent path and cost three attempts at `!!trust
+     * This existed as a silent path and cost three attempts at `,trust
      * seed` with no explanation offered: absorb() only looked at notices
      * while a LISTING was open, so every refusal of a write landed in a
      * branch that discarded it. ChanServ was saying exactly what was
@@ -407,7 +407,7 @@ function effective(trust, fromSecret, untrust) {
     // read would strip every regular of their standing the moment the channel
     // was registered — silently, because losing an exemption looks exactly like
     // never having had one. The secret keeps the room until somebody is
-    // actually in the channel; `!!trust seed` is how you get there.
+    // actually in the channel; `,trust seed` is how you get there.
     //
     // "Somebody is in the channel" is not enough on its own. We must HOLD +V
     // and +b to be allowed to hand them out, so our own entry carries both —

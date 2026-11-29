@@ -20,13 +20,13 @@ c('cool is the DEFAULT', /AI_ACTIVE \|\| 'off'/.test(src),
   'the room should not have to opt out of being policed by a model');
 c('a mod can turn it on without a redeploy', /case 'active':/.test(src));
 c('and it is admin-only', /case 'active': \{\s*\n\s*if \(!admin\)/.test(src));
-c('it is advertised in help', /!!active on\|off/.test(src));
+c('it is advertised in help', /,active on\|off/.test(src));
 
 console.log('\n— what cool mode stops —');
 const gate = src.slice(src.indexOf('if (!aiIsActive())'), src.indexOf('if (!aiIsActive())') + 700);
 c('the AI action is skipped', /return;/.test(gate));
 c('but the mods are still told', /notice\(m,/.test(gate) && /would/.test(gate));
-c('and it says how to turn it on', /!!active on/.test(gate));
+c('and it says how to turn it on', /,active on/.test(gate));
 
 console.log('\n— what cool mode must NOT stop —');
 // If turning it cool disabled protection, nobody could ever use it.
@@ -45,7 +45,7 @@ for (const [what, marker] of [
 
 console.log('\n— it arms itself when something real happens —');
 // The obvious objection to cool mode: at 22:41 somebody was genuinely abusing
-// the room and a sleeping moderator cannot type !!active on. So the
+// the room and a sleeping moderator cannot type ,active on. So the
 // DETERMINISTIC layer arms the model — the layer that does not misread
 // Hinglish, validated against 40,264 real messages.
 c('a severe deterministic hit arms it', /armAI\(`\$\{nick\}: \$\{rel\.why\}`/.test(src2));
@@ -59,7 +59,7 @@ c('it is time-boxed', /AI_ARM_MINUTES \|\| 20/.test(src2));
 c('and expires on its own', /Date\.now\(\) < armedUntil/.test(src2));
 
 console.log('\n— a human outranks it —');
-c('!!active off clears an active arming', /armedUntil = 0;/.test(src2));
+c(',active off clears an active arming', /armedUntil = 0;/.test(src2));
 c('and blocks re-arming for a while', /armedManualOff/.test(src2),
   'otherwise the switch is decorative the moment anything sets it off');
 c('the status line shows ARMED', /ARMED \(\$\{armedFor\}m left\)/.test(src2));

@@ -117,7 +117,7 @@ c('and does not silently re-trust them', !two.t.has('libu'), 'trust must be gran
 
 
 console.log('\n— a refused write must not be silent —');
-// This is the bug that cost three attempts at `!!trust seed` with nothing
+// This is the bug that cost three attempts at `,trust seed` with nothing
 // stored and no reason given. ChanServ was refusing every write because
 // Atheme only lets a non-founder hand out flags it HOLDS — the bot had +Af,
 // so +f let it edit the list while every +V grant bounced. absorb() only
@@ -160,7 +160,7 @@ console.log('\n— the channel must not take over on our own entry alone —');
 // The live failure, exactly. Granting the bot +V and +b so it could hand them
 // out put ONE name in the channel: its own, in both lists. names.size was 1,
 // so the channel took over from the WHITELIST secret, and then the deny
-// removed the only name — leaving nobody trusted at all. `!!trust seed` then
+// removed the only name — leaving nobody trusted at all. `,trust seed` then
 // answered "Nothing to seed — the whitelist is empty", which was true and
 // completely unhelpful, and every regular had quietly lost their standing.
 const self = mk('#batcave-trust', 'vlkram');
@@ -312,7 +312,7 @@ setTimeout(() => {
 
 
 console.log('\n— a PARTIAL list must not strip anybody (the live incident) —');
-// 2026-08-28: `!!trust seed` sent 73 names and stored 21. The channel took
+// 2026-08-28: `,trust seed` sent 73 names and stored 21. The channel took
 // over on those 21 and every regular missing from them became a stranger to
 // the moderation ladder. hunterrrrrr, whitelisted for months, was devoiced by
 // the AI for reciting shayari and said so in the room:

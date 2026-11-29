@@ -56,7 +56,7 @@ const server = net.createServer((sock) => {
                 }, 2500);
                 // ...and then something completely ordinary, to prove it is
                 // still listening rather than merely still running.
-                setTimeout(() => send(`:x!u@h PRIVMSG D :!!ping`), 6000);
+                setTimeout(() => send(`:x!u@h PRIVMSG D :,ping`), 6000);
             }
         }
     });

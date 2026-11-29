@@ -7,7 +7,7 @@
 //
 // Two rules keep it from becoming noise:
 //   - cooldowns, per nick and per channel, so nobody can wall the room with it
-//   - silent in game channels, where !!commands mean something else
+//   - silent in game channels, where ,commands mean something else
 
 const COOLDOWN_NICK_MS = 15000;
 const COOLDOWN_CHAN_MS = 4000;
@@ -157,7 +157,7 @@ const PATS = Object.freeze([
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-// Stable hash: !!ship gives the same couple the same number forever, which is
+// Stable hash: ,ship gives the same couple the same number forever, which is
 // funnier than a re-roll and stops people spamming it for a better score.
 function hashPct(a, b) {
     const s = [a.toLowerCase(), b.toLowerCase()].sort().join('&');
@@ -289,8 +289,8 @@ class Fun {
         if (!commands.includes(cmd)) return false;
         if (!this.enabled || this.isGameChannel(chan)) return true;   // swallow, stay quiet
         if (!this.cooldownOk(chan, nick)) {
-            // Silence here is why these read as broken. Somebody types !!hug a
-            // few seconds after !!bite, gets nothing at all, and reasonably
+            // Silence here is why these read as broken. Somebody types ,hug a
+            // few seconds after ,bite, gets nothing at all, and reasonably
             // concludes the command does not exist. Told privately, so the
             // cooldown does not itself become the spam it exists to prevent,
             // and only once per window rather than per attempt.
@@ -303,7 +303,7 @@ class Fun {
             return true;
         }
 
-        // Default target is the caller, so "!!bite" alone still does something.
+        // Default target is the caller, so ",bite" alone still does something.
         const target = (args[0] || nick).replace(/[^\w\[\]\\`^{}|-]/g, '').slice(0, 30) || nick;
         const self = this.bot.nick;
 
@@ -319,14 +319,14 @@ class Fun {
                 this.action(chan, pick(SLAPS).split('{t}').join(target));
                 return true;
             case '8ball': {
-                if (!args.length) { this.bot.say(chan, `${nick}: ask me something first. ${PURPLE}!!8ball will it rain${OFF}`); return true; }
+                if (!args.length) { this.bot.say(chan, `${nick}: ask me something first. ${PURPLE},8ball will it rain${OFF}`); return true; }
                 this.bot.say(chan, `🎱 ${nick}: ${pick(EIGHTBALL)}`);
                 return true;
             }
             case 'ship': {
                 const a = args[0] ? target : nick;
                 const b = (args[1] || '').replace(/[^\w\[\]\\`^{}|-]/g, '').slice(0, 30);
-                if (!b) { this.bot.say(chan, `${nick}: ${PURPLE}!!ship <nick> <nick>${OFF} — I need two victims.`); return true; }
+                if (!b) { this.bot.say(chan, `${nick}: ${PURPLE},ship <nick> <nick>${OFF} — I need two victims.`); return true; }
                 const pct = hashPct(a, b);
                 this.bot.say(chan, `${RED}${a} + ${b}${OFF} — ${pct}% — ${shipVerdict(pct)}`);
                 return true;

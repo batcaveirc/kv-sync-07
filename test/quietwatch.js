@@ -43,7 +43,7 @@ srv.listen(0,'127.0.0.1', async () => {
   c('a moderator IS told privately', notices().some(l=>/WATCH.*NangiPoojaBhabhi/.test(l)),
     notices().join('|')||'(no notice — the alert went nowhere)');
   c('and told to Vikram specifically', notices().some(l=>/^NOTICE Vikram/.test(l)), notices().join('|'));
-  c('with a command they can act on', notices().some(l=>/!!info|!!unwarn/.test(l)), notices().join('|'));
+  c('with a command they can act on', notices().some(l=>/,info|,unwarn/.test(l)), notices().join('|'));
 
   console.log('\n— several, inside one window, is a raid forming —');
   out.length=0;

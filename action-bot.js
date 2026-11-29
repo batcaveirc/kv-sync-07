@@ -22,6 +22,32 @@ const { transcript, needsName, typingDelay, deRobot, isRepeat,
 const { AiQuota, overuseLine } = require('./aiquota');
 const { Host } = require('./host');
 const { style: styleLine } = require('./style');
+// The command prefix (owner, 2026-11-29: "," for DarkClaw and "." for Andromeda,
+// easier to type than "!!" and "$"). A command is the prefix followed by a
+// letter, so ",,," or ", anyway" stays ordinary chat.
+const PREFIX = process.env.CMD_PREFIX || ',';
+const isCommand = (m) => String(m).startsWith(PREFIX) && /^[a-z]/i.test(String(m).slice(PREFIX.length));
+// Every command name this file answers, for "did you mean" on a near miss.
+const CMD_NAMES = [...new Set([...require('fs').readFileSync(__filename, 'utf8')
+    .matchAll(/^\s*case '([a-z0-9]+)':/gm)].map((m) => m[1]))];
+function nearCommand(cmd) {
+    const d = (a, b) => {
+        const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+            let prev = row[0]; row[0] = i;
+            for (let j = 1; j <= b.length; j++) {
+                const cur = row[j];
+                row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+                prev = cur;
+            }
+        }
+        return row[b.length];
+    };
+    const limit = cmd.length <= 4 ? 1 : 2;
+    let best = '', bestD = limit + 1;
+    for (const c of CMD_NAMES) { const x = d(cmd, c); if (x < bestD) { best = c; bestD = x; } }
+    return bestD <= limit ? best : '';
+}
 const dailyTopicLib = require('./topic');
 const adultAi = require('./adultai');
 const media = require('./media');
@@ -66,9 +92,9 @@ const channels = (process.env.IRC_CHANNEL || '#batcave').split(',').map((s) => s
 //
 // FINDIT_ROOM is where FindIt is hosted, but it was not in IRC_CHANNEL — so the
 // bot ANNOUNCED the round there and then could not hear a word of it. Every
-// !!join went to the "a room that is not ours, we are a guest" branch and was
+// ,join went to the "a room that is not ours, we are a guest" branch and was
 // discarded, and the round scrubbed with "Not enough crew (0/4)" while people
-// were typing !!join at it. It also needs ops there to quiet the dead and set
+// were typing ,join at it. It also needs ops there to quiet the dead and set
 // the topic, and ops only get claimed for channels we consider ours.
 const findItRoom = (process.env.FINDIT_ROOM || '').trim();
 if (findItRoom && !channels.some((c) => c.toLowerCase() === findItRoom.toLowerCase())) {
@@ -114,7 +140,7 @@ const config = {
     groqKey: process.env.GROQ_API_KEY || '',
     // Free Groq tiers rate-limit fast; a second key keeps moderation alive.
     groqKey2: process.env.GROQ_API_KEY_2 || process.env.GROQ_API_KEY1 || '',
-    // YouTube Data API v3 key for !!yt. Unset = the command says it is off.
+    // YouTube Data API v3 key for ,yt. Unset = the command says it is off.
     youtubeKey: process.env.YOUTUBE_API_KEY || '',
     // llama-3.1-8b-instant was decommissioned 2026-08-16. Models get retired,
     // so keep a fallback: a dead model would otherwise silently disable all AI
@@ -134,7 +160,7 @@ const config = {
     groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
     groqModelFallback: process.env.GROQ_MODEL_FALLBACK || 'openai/gpt-oss-120b',
     // Sized for a free-tier daily token allowance at ~600 tokens a call, with
-    // headroom for the !!ai command and the mention replies that share it.
+    // headroom for the ,ai command and the mention replies that share it.
     aiMaxPerDay: parseInt(process.env.AI_MAX_PER_DAY || '600', 10),
     aiMaxPerMin: parseInt(process.env.AI_MAX_PER_MIN || '12', 10),
     // A provider on a DIFFERENT meter, so a spent Groq day is not a dead day.
@@ -158,7 +184,7 @@ const config = {
     autoVoice: onOff(process.env.AUTO_VOICE || 'on'),
 };
 
-// Default moderation vocab (EN + Hinglish). Extend at runtime with !!badword, or
+// Default moderation vocab (EN + Hinglish). Extend at runtime with ,badword, or
 // via the BADWORDS / SEVERE_WORDS secrets. Severe words are kept OUT of the repo
 // on purpose — add slurs there via the SEVERE_WORDS secret.
 const DEFAULT_BADWORDS = ['fuck', 'shit', 'bitch', 'bastard', 'asshole', 'dick', 'cunt',
@@ -179,7 +205,7 @@ const severeWords = new Set(list(process.env.SEVERE_WORDS));
 //
 // UNTRUST exists because taking one name OFF the whitelist otherwise means
 // rewriting the whole WHITELIST secret, and a secret is write-only — you
-// cannot read the current list to edit it. `!!whitelist remove` mutates memory
+// cannot read the current list to edit it. `,whitelist remove` mutates memory
 // only, so a name removed that way is trusted again the moment the six-hourly
 // restart lands, which is not what anybody means by "remove".
 //
@@ -203,14 +229,14 @@ const isOurChannel = (c) => channelSet.has(chanKey(c)) || game.isGameChannel(c);
 // Per-room AI toggle (feature #25) + per-room NSFW mode. Three sets live in
 // ai_room_state.json:
 //   aiDisabledHome   — home rooms where AI is explicitly OFF (default: on)
-//   aiEnabledGuest   — !!join'd rooms where AI is explicitly ON (default: off)
+//   aiEnabledGuest   — ,join'd rooms where AI is explicitly ON (default: off)
 //   nsfwRooms        — rooms where the AI's adult-humour register is unlocked
 // isAiEnabled(chan) is the single source of truth both getAIResponse() and
-// the "allow speech in guest room when !!AI on" gate consult.
+// the "allow speech in guest room when ,AI on" gate consult.
 const aiDisabledHome = new Set();
 const aiEnabledGuest = new Set();
 const nsfwRooms = new Set();
-// Per-room moderation (owner, 2026-11-29: "!!mod on #roomname"). A home room
+// Per-room moderation (owner, 2026-11-29: ",mod on #roomname"). A home room
 // is moderated unless switched off; any other room only once switched on.
 const modRoomOff = new Set();
 const modGuestOn = new Set();
@@ -241,7 +267,7 @@ function saveAiState() {
 }
 function isAiEnabled(chan) {
     const k = chanKey(chan);
-    // Only the main room is on by default; every other room needs the owner's !!ai on.
+    // Only the main room is on by default; every other room needs the owner's ,ai on.
     if (k === chanKey(config.channels[0] || '#batcave')) return !aiDisabledHome.has(k);
     return aiEnabledGuest.has(k);
 }
@@ -311,14 +337,14 @@ const hostOf = new Map();          // nick(lower) -> user@host (for real bans)
  * targeted by four different names and each arrived with a clean record.
  */
 const nicksOnHost = new Map();     // host -> Set(nick)
-let findState = null;              // an in-flight !!find <host>, collecting WHO replies
-const lastYt = new Map();          // chanKey -> last !!yt ms (light anti-spam)
+let findState = null;              // an in-flight ,find <host>, collecting WHO replies
+const lastYt = new Map();          // chanKey -> last ,yt ms (light anti-spam)
 function rememberHost(nick, userHost) {
     if (!nick || !userHost) return;
-    // Lower-case the host at storage so !!find (which lower-cases its query)
+    // Lower-case the host at storage so ,find (which lower-cases its query)
     // can match. IRC servers emit hostnames with mixed case — HybridIRC
     // specifically ends every cloaked address in ".IP" (uppercase). Without
-    // this, `!!find lu5.qq5.149.45.IP` and `!!find lu5.qq5.149.45.ip` both
+    // this, `,find lu5.qq5.149.45.IP` and `,find lu5.qq5.149.45.ip` both
     // missed `jiya18f` even though the bot had seen them speak 11 min
     // earlier (owner caught this live 2026-10-07).
     const host = String(userHost).split('@').pop().toLowerCase();
@@ -461,7 +487,7 @@ function syncBanExceptions(chan) {
     // the channel on a reload — so it was -e'd then +e'd forever. Worse, a
     // transient empty reload could briefly strip a real regular's immunity. So
     // the background sync only ADDS; a +e is taken away only by an explicit
-    // !!untrust / !!protect remove (dropBanException), never by a diff.
+    // ,untrust / ,protect remove (dropBanException), never by a diff.
     //
     // One mode per line, like syncInviteExceptions — the send pacer coalesces
     // consecutive same-sign MODE lines (up to the server's MODES= limit, four
@@ -491,7 +517,7 @@ function scheduleBanExceptSync() {
 }
 
 // The ONLY path that removes a +e, so a reload can never strip anyone. Called
-// on an explicit !!untrust / !!protect remove. Sends -e for the account form
+// on an explicit ,untrust / ,protect remove. Sends -e for the account form
 // and, if it is a bare name, the resolved-account form too, in both rooms.
 function dropBanException(nameOrMask) {
     const name = String(nameOrMask || '').trim();
@@ -637,7 +663,7 @@ function carryIn(who, realname) {
 // has a bot vandalising it, not documenting it. So: set it when the room has
 // no topic, or when the topic does not already carry the marker; otherwise
 // leave whatever a human decided to put there alone.
-const TOPIC_MARK = '!!help';
+const TOPIC_MARK = ',help';
 function desiredTopic(chan) {
     const open = process.env.CHORUS_CHANNEL
         && chanKey(chan) === chanKey(process.env.CHORUS_CHANNEL);
@@ -646,9 +672,9 @@ function desiredTopic(chan) {
         return 'Open room, and the way into ' + (config.channels[0] || '#batcave')
             + ' — registered and trusted people are invited across automatically, '
             + 'just wait here a moment. Everyone else: /knock '
-            + (config.channels[0] || '#batcave') + ' <reason>. Say !!help for what you can use.';
+            + (config.channels[0] || '#batcave') + ' <reason>. Say ,help for what you can use.';
     }
-    return 'Invite-only. Say !!help for what you can use here (the answer arrives as a '
+    return 'Invite-only. Say ,help for what you can use here (the answer arrives as a '
         + 'private notice, not in the room)'
         + ' — trusted regulars can say shazam to have whoever is targeting them removed.'
         + (foyer ? ' Locked out? Join ' + foyer + ' and you will be invited across.' : '');
@@ -664,12 +690,12 @@ function signpost(chan, current) {
     if (now.includes(TOPIC_MARK)) return;          // already signposted
     if (now) {
         // A topic somebody WROTE is not ours to replace. The first version of
-        // this overwrote any topic that did not already mention !!help, which
+        // this overwrote any topic that did not already mention ,help, which
         // is every topic a person has ever set, and I described it in the
         // commit as leaving human topics alone. It did not.
         for (const o of config.owners) {
             notice(o, `\x0306[TOPIC]\x03 ${chan} has a topic already, so I left it. `
-                + `To use mine instead: \x02!!topic ${chan}\x02`);
+                + `To use mine instead: \x02,topic ${chan}\x02`);
         }
         log('INFO', `${chan} already has a topic — left alone.`);
         return;
@@ -712,16 +738,16 @@ function handleKnock(chan, who, why) {
         log('MOD', `${who} knocked on ${chan} while denied — not announced.`);
         for (const o of config.owners) {
             notice(o, `\x0304[DOOR]\x03 \x02${who}\x02 knocked but is on the deny list. `
-                + `Not announced. \x02!!letin ${who}\x02 overrides.`);
+                + `Not announced. \x02,letin ${who}\x02 overrides.`);
         }
         return;
     }
     const alts = altsOf(who);
     say(chan, `\x0306[DOOR]\x03 \x02${who}\x02 is knocking${why ? `: ${why}` : ''}. `
-        + `An operator can \x02!!letin ${who}\x02. 🦇`);
+        + `An operator can \x02,letin ${who}\x02. 🦇`);
     for (const m of channelMods()) {
         notice(m, `\x0306[DOOR]\x03 \x02${who}\x02 knocked on ${chan}${why ? `: ${why}` : ''}. `
-            + `\x02!!letin ${who}\x02 to admit them.`
+            + `\x02,letin ${who}\x02 to admit them.`
             + `${alts.length ? ` Also seen as: ${alts.slice(0, 4).join(', ')}.` : ''}`);
     }
     // Tell the person at the door that somebody heard.
@@ -947,7 +973,7 @@ const NICK_MAXLEN = Math.max(9, parseInt(process.env.NICK_MAXLEN || '30', 10));
  * was a guess: a hardcoded 30 for the nick length, four modes per line with a
  * comment admitting "MODES= is usually higher". Guessing low wastes room.
  * Guessing high gets the line SILENTLY rejected or truncated, which is how
- * !!help lost its tail for weeks.
+ * ,help lost its tail for weeks.
  *
  * The owner's point, and he is right: "many other commands are there which you
  * can use to refine these bots yourself." The server is already telling us.
@@ -1134,7 +1160,7 @@ function hostIsForeign(nick) {
 // came close to the burst threshold — but by how many of the arrivals turn out
 // to be hostile. Counting that is what catches a slow raid.
 const hostileJoins = new Map();
-const members = new Map();         // channel(lower) -> Set(nick) for !!mass
+const members = new Map();         // channel(lower) -> Set(nick) for ,mass
 const accountOf = new Map();       // nick(lower) -> NickServ account ('' = unregistered)
 const prefixOf = new Map();        // "chan|nick" (lower) -> "@" / "+" / "" etc.
 const nickVerdict = new Map();     // nick(lower) -> true/false (AI screened, cached)
@@ -1251,7 +1277,7 @@ let raidGuard = onOff(process.env.RAID_GUARD || 'on');
 const bot = { send, say, notice, get nick() { return currentNick; } };
 const game = new FindIt(bot);
 const games = new Games(bot);
-// !!shoot. The removal goes through kickUser() rather than a raw KICK, so a
+// ,shoot. The removal goes through kickUser() rather than a raw KICK, so a
 // game inherits the ops check, the once-per-person guard and the parting
 // notice. `eligible` is the extra gate on top: staff, the whitelist and our own
 // fleet can be aimed at but never chosen to lose.
@@ -1329,7 +1355,7 @@ const recruiter = new Recruiter(bot, {
     // recruiter was treating them as four separate people to invite.
     altsOf: (n) => altsOf(n),
 });
-let banImport = null;                // {chan, by, masks[], at} while a !!banlist import runs
+let banImport = null;                // {chan, by, masks[], at} while a ,banlist import runs
 let banSaveGriped = false;
 setInterval(() => {
     banList.flush().then((r) => {
@@ -1345,6 +1371,7 @@ setInterval(() => {
 // Kick on arrival. A repeat rejoiner (3 in 10 min) gets a 30-minute channel ban,
 // lifted again afterwards, so the channel's own list never fills back up.
 const banKicks = new Map();          // nick(lower) -> [timestamps]
+const tempBanMasks = new Set();      // our temporary ban-list bans: never mirrored into AKICK
 function enforceBanList(chan, nick) {
     if (isOwner(nick) || isAdmin(nick) || isTrusted(nick) || isOneOfOurs(nick) || isMe(nick)) return false;
     const hit = banList.matches(nick, hostOf.get(nick.toLowerCase()));
@@ -1354,8 +1381,9 @@ function enforceBanList(chan, nick) {
     const times = (banKicks.get(k) || []).filter((x) => t - x < 10 * 60000).concat(t);
     banKicks.set(k, times);
     if (times.length >= 3) {
+        tempBanMasks.add(hit.m.toLowerCase());
         send(`MODE ${chan} +b ${hit.m}`);
-        setTimeout(() => send(`MODE ${chan} -b ${hit.m}`), 30 * 60000).unref?.();
+        setTimeout(() => { send(`MODE ${chan} -b ${hit.m}`); setTimeout(() => tempBanMasks.delete(hit.m.toLowerCase()), 10000); }, 30 * 60000).unref?.();
         log('BANLIST', `${nick} keeps rejoining — ${hit.m} banned in ${chan} for 30m`);
     }
     setTimeout(() => sendFirst(`KICK ${chan} ${nick} :on the ban list`), 1200);
@@ -1414,7 +1442,7 @@ function dailyTopicTick() {
 setInterval(() => { try { dailyTopicTick(); } catch (e) { log('TOPIC', e.message); } }, 5 * 60000).unref?.();
 setTimeout(() => { try { dailyTopicTick(); } catch (e) { /* noop */ } }, 90000).unref?.();
 
-// ── Host mode (!!host) ─────────────────────────────────────────────────────
+// ── Host mode (,host) ─────────────────────────────────────────────────────
 // Built here, after the recruiter, and driven by one 60s timer. Every line it
 // says goes through say() → the paced queue; its AI calls go through the
 // proactive path and the global aiRateOk() gate, capped again inside Host.
@@ -1430,7 +1458,7 @@ const host = new Host({
     humansIn: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)).length,
     present: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)
         && n.toLowerCase() !== String(currentNick).toLowerCase() && !/serv$|^chanbot$|^cloudbot$/i.test(n)),
-    // Same recruit rooms and filters as !!recruit, invited INTO the hosted room.
+    // Same recruit rooms and filters as ,recruit, invited INTO the hosted room.
     canInvite: () => recruiter.usableChannels().length > 0,
     invite: (n, c) => recruiter.inviteRound(n, true, c),
     ai: (prompt) => generateProactiveLine(prompt),
@@ -1444,13 +1472,25 @@ const host = new Host({
 });
 // On from the moment it logs in (owner, 2026-11-29: "host modes should be
 // automatically on when the bots first log in"), in the main room. HOST_ROOMS
-// names other rooms, or "off" keeps it off until !!host on.
+// names other rooms, or "off" keeps it off until ,host on.
 const HOST_ROOMS_RAW = String(process.env.HOST_ROOMS || '').trim();
 const HOST_START = /^(off|none|0|no)$/i.test(HOST_ROOMS_RAW) ? []
     : (HOST_ROOMS_RAW ? HOST_ROOMS_RAW.split(',').map((x) => x.trim()).filter(Boolean) : [config.channels[0]].filter(Boolean));
 for (const r of HOST_START) host.on(r);
 if (HOST_START.length) log('HOST', `host mode on at login in ${HOST_START.join(', ')}`);
-setInterval(() => { if (ready) host.tick(); }, 60000).unref?.();
+// Nothing hosts — no welcomes, no 15-person invite batches — until we hold ops
+// in the main room (owner, 2026-11-29: "the bot should wait till it gets op
+// before it can do other things. its getting overloaded").
+let hostWaitLogged = false;
+setInterval(() => {
+    if (!ready) return;
+    if (!opped.has(chanKey(config.channels[0] || '#batcave'))) {
+        if (!hostWaitLogged) { hostWaitLogged = true; log('HOST', 'waiting for ops in the main room before hosting.'); }
+        return;
+    }
+    if (hostWaitLogged) { hostWaitLogged = false; log('HOST', 'ops in the main room — hosting.'); }
+    host.tick();
+}, 60000).unref?.();
 fun.enabled = onOff(process.env.FUN_ON || 'on');
 // Master moderation switch, independent of the game.
 let modEnabled = onOff(process.env.MOD_ENABLED || 'on');
@@ -1487,7 +1527,7 @@ let aiActive = onOff(process.env.AI_ACTIVE || 'off');
  * again when the room settles.
  *
  * The objection to cool mode is obvious: at 22:41 somebody was genuinely
- * abusing the room, and a moderator who is asleep cannot type !!active on.
+ * abusing the room, and a moderator who is asleep cannot type ,active on.
  * So the DETERMINISTIC layer arms the model — the layer that does not
  * misread Hinglish, validated against 40,264 real messages. Something the
  * word list or the relational pattern is certain about is exactly the
@@ -1497,7 +1537,7 @@ let aiActive = onOff(process.env.AI_ACTIVE || 'off');
  * arrived at sideways, and everything about today says strict mode costs this
  * room newcomers. It goes back to cool on its own.
  *
- * A mod's explicit !!active off outranks it: if a human has said "not now",
+ * A mod's explicit ,active off outranks it: if a human has said "not now",
  * an automatic trigger must not overrule them ten seconds later.
  */
 let armedUntil = 0;
@@ -1518,7 +1558,7 @@ function armAI(why, chan) {
     log('MOD', `AI armed for ${ARM_MINUTES}m — ${why}.`);
     for (const m of channelMods()) {
         notice(m, `\x0304[MOD]\x03 ${why} — AI moderation armed for `
-            + `\x02${ARM_MINUTES}m\x02, then back to cool. \x02!!active off\x02 to stop it now.`);
+            + `\x02${ARM_MINUTES}m\x02, then back to cool. \x02,active off\x02 to stop it now.`);
     }
     // The mods were told above. The room is told only in the old 'reasons' mode.
     if (chan && publicReasons()) say(chan, '\x0304[MOD]\x03 That crossed the line. Watching closely for a while. 🦇');
@@ -1611,7 +1651,7 @@ setInterval(() => {
     //
     // outUrgent was drained BEFORE outQueue with absolute priority, which is
     // starvation, not prioritisation: in a busy room a steady stream of devoices
-    // meant command replies never left the queue at all. Measured live — !!help
+    // meant command replies never left the queue at all. Measured live — ,help
     // answered at 14:16:12, and from 14:16:24 onward nothing the bot said reached
     // the room for four hours, including its own moderation. takeNextLine()
     // alternates now (see there); this is only the reporting.
@@ -1640,7 +1680,7 @@ setInterval(() => {
  *
  * Slowing everything to one line a second stopped the flood and made the bot
  * feel broken: 21 commands answered in sequence meant the last person waited
- * fifteen seconds, and a chunked !!help arrived a line at a time. The fix is
+ * fifteen seconds, and a chunked ,help arrived a line at a time. The fix is
  * not to speed everything back up — it is to notice that a WHO sweep, a NAMES
  * refresh and a bulk voice pass have nobody waiting on them, and an answer
  * does. Bookkeeping yields.
@@ -1702,14 +1742,14 @@ function coalesceModes(first, queue) {
 // ── Speak only in our own rooms (owner, 2026-11-29) ──────────────────────────
 // "make sure the bots are not typing anything in any other rooms for now".
 // Every channel PRIVMSG/NOTICE passes here; one to a room that is not ours —
-// a recruit source, #trivia, a !!join'd room — is dropped and logged once per
+// a recruit source, #trivia, a ,join'd room — is dropped and logged once per
 // room. Messages to PEOPLE are unaffected. SPEAK_ANYWHERE=on lifts it.
 const SPEAK_ANYWHERE = /^(1|on|yes|true)$/i.test(process.env.SPEAK_ANYWHERE || 'off');
 const gaggedLogged = new Set();
 function mayPostIn(chan) {
     const k = chanKey(chan);
     // Owner, 2026-11-29: "#batcave only" — every other room, the emoji room and
-    // the games room included, stays silent until the OWNER types !!ai on
+    // the games room included, stays silent until the OWNER types ,ai on
     // there. Moderation actions (MODE/KICK) and notices to people still go out.
     if (k === chanKey(config.channels[0] || '#batcave')) return true;
     if (aiEnabledGuest.has(k)) return true;
@@ -1728,7 +1768,29 @@ function outboundAllowed(data) {
     return false;
 }
 
+// ChanServ commands go out at most one every 2.5 seconds, whatever asks for
+// them — a burst tripped services' flood protection ("You have triggered
+// services flood protection") and ChanServ stopped answering the bot.
+const csQueue = [];
+let csTimer = null;
+function drainChanServ() {
+    csTimer = null;
+    const next = csQueue.shift();
+    if (next) { sendNow(next); }
+    if (csQueue.length) csTimer = setTimeout(drainChanServ, 2500);
+}
+
 function send(data) {
+    if (/^PRIVMSG ChanServ /i.test(String(data))) {
+        if (csQueue.length >= 300) { log('ERR', 'ChanServ queue full — dropping a ChanServ command.'); return; }
+        csQueue.push(data);
+        if (!csTimer) csTimer = setTimeout(drainChanServ, csQueue.length === 1 ? 0 : 2500);
+        return;
+    }
+    sendNow(data);
+}
+
+function sendNow(data) {
     if (!socket || !socket.writable) return;
     if (!outboundAllowed(data)) return;
     // Protocol keepalives must never sit in a queue.
@@ -1824,14 +1886,18 @@ function sendFront(lines) {
     if (batch.length) outUrgent.unshift(...batch);
 }
 // IRC drops anything past ~512 bytes for the whole line, so a long answer is
-// silently truncated mid-word — which is how !!help lost its last third. Split
+// silently truncated mid-word — which is how ,help lost its last third. Split
 // on word boundaries instead, with room for the ":nick!user@host PRIVMSG #chan :"
 // the server prepends.
+// Split by BYTES, not letters: a fancy-font letter is 4 bytes, and a line of
+// them measured in letters overflowed IRC's 512-byte limit and was cut off
+// mid-word on the server ("…𝐈 𝐚𝐦 𝐟𝐞𝐞𝐥𝐢�").
 function chunk(msg, size = 380) {
     const out = [];
     let line = '';
+    const bytes = (t) => Buffer.byteLength(t);
     for (const word of String(msg).split(' ')) {
-        if (line && (line + ' ' + word).length > size) { out.push(line); line = word; }
+        if (line && bytes(line + ' ' + word) > size) { out.push(line); line = word; }
         else line = line ? line + ' ' + word : word;
     }
     if (line) out.push(line);
@@ -1883,9 +1949,9 @@ function notice(nick, msg) { chunk(msg).forEach((c) => send(`NOTICE ${nick} :${c
 /**
  * A NOTICE somebody is waiting on, ahead of the work it describes.
  *
- * !!recruit on calls recruiter.start(), which queues a JOIN and a WHO for every
+ * ,recruit on calls recruiter.start(), which queues a JOIN and a WHO for every
  * recruiting channel — so the acknowledgement went in BEHIND all of that and
- * arrived seconds later. Measured live: the owner typed "!!recruit on", saw
+ * arrived seconds later. Measured live: the owner typed ",recruit on", saw
  * nothing, and asked "can you read my commands dracula" twelve seconds later.
  *
  * It is the same mistake the KICK had, where the removal sat behind its own
@@ -1897,12 +1963,12 @@ function noticeFirst(nick, msg) { sendFront(chunk(msg).map((c) => `NOTICE ${nick
  * The same answer as a private message rather than a notice.
  *
  * The evidence settled this. The heartbeat for the run covering the owner's
- * "nothing working" shows every command SEEN — [CMD] Vikram !!help, !!recruit,
- * !!aicheck and the rest — with queue 0+0, no errors and normal sending. An empty
+ * "nothing working" shows every command SEEN — [CMD] Vikram ,help, ,recruit,
+ * ,aicheck and the rest — with queue 0+0, no errors and normal sending. An empty
  * queue means a reply is written to the socket at once, so the bot was answering
  * and he was not seeing it.
  *
- * Which fits the one time it did work: he ran !!help, went looking, and quoted the
+ * Which fits the one time it did work: he ran ,help, went looking, and quoted the
  * notices back. The times it "failed" he was watching the room. Clients file a
  * NOTICE wherever they like, usually a server or status tab, so "nothing happened"
  * was true of the window he was looking at and false of the bot.
@@ -1948,7 +2014,7 @@ function isExempt(nick, chan) {
     // operator's is, and an AI moderator reading a persona bot's roleplay as
     // harassment is entirely plausible — #batcave's Almond says things like
     // "mind your own biz, don't come between me and Navs" and "she will be
-    // deleted??!!" in character. Kicking another operator's bot over its script
+    // deleted??," in character. Kicking another operator's bot over its script
     // is embarrassing at best and how bot wars start at worst.
     if (PROTECTED_NICKS.has(n)) return true;
     // The standby bots, which live in PEER_BOTS rather than the bot list. Left
@@ -2161,7 +2227,7 @@ function isForfeited(nick) {
  * separate ways to come out false and no record of which one fired.
  *
  * A refusal nobody can explain is the same silence that has cost this project
- * every hard bug. Now it says so, and !!info repeats it on demand.
+ * every hard bug. Now it says so, and ,info repeats it on demand.
  */
 function voiceReason(nick, chan) {
     const until = serving.get(`${chanKey(chan)}|${nick.toLowerCase()}`);
@@ -2651,8 +2717,8 @@ function entitle(chan) {
     //
     // Asking another channel's services for founder-level access is how a
     // tolerated guest becomes a banned one. isOurChannel() is not the right test
-    // for that: !!join adds a room to config.channels, so a moderator typing
-    // "!!join #channel" — a literal placeholder, as happened — had the bot demand
+    // for that: ,join adds a room to config.channels, so a moderator typing
+    // ",join #channel" — a literal placeholder, as happened — had the bot demand
     // flags on a room nobody owns. Only the rooms this bot was deployed to run.
     if (!homeChannels.has(chanKey(chan))) return;
     // ChanServ keys on the account and nothing else. Asking it to set flags on
@@ -2872,7 +2938,7 @@ function loseTrust(nick, what, chan) {
     {
         tellMods(`\x0304[TRUST]\x03 \x02${nick}\x02 is no longer a trusted regular — ${reason}. `
             + (trust.enabled && trust.loaded
-                ? `Stored on ${trust.channel}. \x02!!trust add ${nick}\x02 to undo.`
+                ? `Stored on ${trust.channel}. \x02,trust add ${nick}\x02 to undo.`
                 : 'THIS RUN ONLY — set TRUST_CHANNEL to make it stick.'));
     }
 }
@@ -2982,7 +3048,7 @@ function gainTrust(nick, chan) {
     refreshTrust();
     log('MOD', `Trust granted to ${nick}: ${why}`);
     tellMods(`\x0306[TRUST]\x03 \x02${nick}\x02 is now a trusted regular — ${why}. `
-        + `\x02!!trust del ${nick}\x02 if you disagree.`);
+        + `\x02,trust del ${nick}\x02 if you disagree.`);
 }
 
 // Two regulars going at each other. See feud.js for why this judges the SHAPE
@@ -3379,7 +3445,7 @@ function rememberSaid2(chan, nick, msg) {
 const TRUST_CHANNEL = String(process.env.TRUST_CHANNEL || '#batcave-trust').trim();
 // Where the two bots TALK TO EACH OTHER, which is deliberately not the room
 // whose ChanServ access list is the trust database. That channel is durable
-// storage — flags, !!trust, and the people who edit them — and a heartbeat
+// storage — flags, ,trust, and the people who edit them — and a heartbeat
 // every three minutes kept landing in the middle of it. This room holds
 // nothing; losing it costs nothing.
 //
@@ -3424,7 +3490,7 @@ function rememberLine(nick, text, meta) {
     const txt = String(text || '').trim();
     if (txt.length < MEMORY_MIN_LEN) return;
     // Skip commands and URL-only lines — they are not personal "about them".
-    if (/^(!!|\$|\.)[a-z]/i.test(txt)) return;
+    if (/^(,|\.|!!|\$)[a-z]/i.test(txt)) return;
     if (/^https?:\/\/\S+$/.test(txt)) return;
 
     // Dedupe: a line we captured locally and then saw come back as a partner
@@ -3633,7 +3699,7 @@ async function generateProactiveLine(ctx) {
         const out = r.text;
         // Last-line defence against prompt leaks: refuse if the output
         // mentions bots, commands, features, or quotes an obvious marker.
-        if (/\b(bot|command|AI|feature|!!|\$\$|assistant|language model)\b/i.test(out)) {
+        if (/\b(bot|command|AI|feature|!!|\$\$|assistant|language model)\b|(^|\s)[,.][a-z]+\b(?=\s|$)/i.test(out)) {
             log('INFO', 'proactive line dropped: self-referential/meta');
             return null;
         }
@@ -4000,7 +4066,7 @@ function shazam(chan, nick) {
             return true;
         }
         notice(nick, `\x0304[SHAZAM]\x03 That is for trusted regulars, and you are not on `
-            + `the list yet. An operator can add you with \x02!!trust add ${nick}\x02. `
+            + `the list yet. An operator can add you with \x02,trust add ${nick}\x02. `
             + `${tries >= 2 ? 'Asking again will get you removed.' : ''}`);
         log('MOD', `Shazam refused for ${nick} in ${chan}: not trusted (attempt ${tries}).`);
         return true;
@@ -4068,7 +4134,7 @@ function shazam(chan, nick) {
             + (gaveOps ? '; +o for 10m granted' : '') + '.');
         for (const m of channelMods()) {
             notice(m, `\x0306[SHAZAM]\x03 ${nick} used it on \x02${worst.nick}\x02 in ${chan}. `
-                + `Quoted: "${String(worst.msg).slice(0, 70)}". \x02!!unwarn ${worst.nick}\x02 if wrong.`);
+                + `Quoted: "${String(worst.msg).slice(0, 70)}". \x02,unwarn ${worst.nick}\x02 if wrong.`);
         }
         kickUser(chan, worst.nick, `${why} — removed at ${nick}'s call`);
     } else if (gaveOps) {
@@ -4289,7 +4355,7 @@ function rememberOffendingHost(nick, reason) {
         + 'They come back under any name and it is already known.');
     for (const m of channelMods()) {
         notice(m, `\x0304[MOD]\x03 ${nick}'s connection recorded on ${trust.channel} `
-            + `as \x02${mask}\x02. Undo with \x02!!untrust del ${mask}\x02.`);
+            + `as \x02${mask}\x02. Undo with \x02,untrust del ${mask}\x02.`);
     }
 }
 
@@ -4351,7 +4417,7 @@ function inProtectMasks(nick) {
 
 // Eligible = REGISTERED (identified to services) and, by default, one of the
 // owner's priority people. isTrusted() already covers the whitelist and trusted
-// masks; inProtectMasks() covers !!protect entries. HOPUP_ALL_REGISTERED widens
+// masks; inProtectMasks() covers ,protect entries. HOPUP_ALL_REGISTERED widens
 // it to every registered user. Never our own fleet, never the bot itself.
 function hopEligible(nick) {
     if (!HOPUP_TO) return false;
@@ -4598,7 +4664,7 @@ function scriptedModeration(chan, nick, message) {
     return false;
 }
 
-// --- Sentient (AI) moderation via Groq — only when !!sentient is ON ---
+// --- Sentient (AI) moderation via Groq — only when ,sentient is ON ---
 /**
  * May we spend a Groq call right now?
  *
@@ -4626,7 +4692,7 @@ function aiRateOk() {
     return true;
 }
 
-/** For !!status — how much of today's allowance is left. */
+/** For ,status — how much of today's allowance is left. */
 function aiBudgetLeft() {
     const day = new Date().toISOString().slice(0, 10);
     const used = day === aiDayKey ? aiDayCount : 0;
@@ -4732,7 +4798,7 @@ async function _geminiCall(body) {
 }
 
 // Pollinations.ai — OpenAI-compatible, keyless or with a free pk_ key. Replaces
-// OpenRouter (retired 2026-10-08). Also powers the !!image and !!voice commands
+// OpenRouter (retired 2026-10-08). Also powers the ,image and ,voice commands
 // via different endpoints on the same project.
 async function _pollinationsCall(body) {
     const headers = { 'Content-Type': 'application/json' };
@@ -5134,13 +5200,13 @@ async function sentientModeration(chan, nick, message) {
 
         // Gate 0 of the acting half — cool mode. Everything above still runs,
         // so the mods get the full report and the log; only the ACTION stops.
-        // A moderator turns this on with !!active on when a room needs it.
+        // A moderator turns this on with ,active on when a room needs it.
         if (!aiIsActive()) {
             log('AI', `COOL MODE — would ${action} ${nick} (${reason}); reporting only.`);
             for (const m of channelMods()) {
                 notice(m, `\x0307[AI]\x03 would \x02${action}\x02 \x02${nick}\x02 — ${reason}. `
                     + `Quoted: "${String(verdict.quote || '').slice(0, 60)}". `
-                    + '\x02!!active on\x02 if the room needs the model acting.');
+                    + '\x02,active on\x02 if the room needs the model acting.');
             }
             return;
         }
@@ -5251,8 +5317,8 @@ async function screenNick(chan, nick) {
     // the person "is not <regular>". It removed genuine newcomers whose only
     // crime was a common first name: "Shreya22" folds to a whitelisted
     // "_shreya_", and Shreya is one of the most common names there is. The owner
-    // watched it kick and then BAN such a newcomer by host, tried !!trust and
-    // !!protect to save them, and the guard overrode every attempt — "silly
+    // watched it kick and then BAN such a newcomer by host, tried ,trust and
+    // ,protect to save them, and the guard overrode every attempt — "silly
     // bot". A false positive here costs the room a real person and brands them a
     // liar in front of everyone; a miss costs a mod one judgement call. And it
     // cut against the bot's own rule that newcomers are judged on what they DO.
@@ -5368,7 +5434,7 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
     if (!config.groqKey && !config.geminiKey && !config.pollinationsKey) return null;
     // Feature #25: per-room AI toggle. Silence in disabled rooms before any
     // budget is spent, so the toggle feels instant. Home rooms default on;
-    // guest (!!join'd) rooms default off until owner says !!AI on.
+    // guest (,join'd) rooms default off until owner says ,AI on.
     if (!isAiEnabled(chan || '')) return null;
     // Code, websites, essays: the answer would be split across a dozen lines
     // and arrive half-readable. A quip, and no call spent on it.
@@ -5884,14 +5950,14 @@ function voiceSweep(ch) {
     // voicing is completely reliable, and a bot that restarts every six hours
     // and lands on blocked addresses is not that.
     //
-    // So moderation is now only ever a human decision — !!moderate on — made
+    // So moderation is now only ever a human decision — ,moderate on — made
     // by someone who is present to see whether arrivals can talk. Config may
     // describe how the LADDER behaves; it may not take away the room's voice
     // on its own.
     if (moderatedRooms.has(ch) && opped.has(ch) && !enforcedModeration.has(ch)) {
         enforcedModeration.add(ch);
         log('MOD', `${ch} is configured for the voice ladder. Not setting +m by myself — `
-            + 'use !!moderate on when someone is watching.');
+            + 'use ,moderate on when someone is watching.');
     }
     // NOT gated on `ready`. That flag is a replay guard for user MESSAGES,
     // and we join on identify — about a second and a half before it is set —
@@ -5979,25 +6045,25 @@ function verifyServices(attempt = 1) {
     }, 15000);
 }
 
-// --- Command handler (!! prefix) ---
+// --- Command handler (, prefix) ---
 function handleCommand(chan, nick, message) {
-    const args = message.slice(2).trim().split(/\s+/);
+    const args = message.slice(PREFIX.length).trim().split(/\s+/);
     const cmd = (args.shift() || '').toLowerCase();
     const target = args[0];
     const owner = isOwner(nick);
     // Channel operators run the room, so they run the bot. Relying on a secret
     // list meant authority lived somewhere nobody could see or change from the
     // channel, and it silently denied people who plainly are in charge.
-    // Owner-set: every operator gets every command. The confirm step on !!mass
+    // Owner-set: every operator gets every command. The confirm step on ,mass
     // is what stops a slip becoming thirty removals, not the permission check.
     const admin = isAdmin(nick) || isChannelMod(chan, nick);
-    log('CMD', `${nick} !!${cmd}`);
+    log('CMD', `${nick} ,${cmd}`);
     // Where a command's answer goes: PRIVATELY, to whoever asked.
     //
     // Settled by the owner, 2026-09-14, after both alternatives were tried live.
-    // Answers briefly went to the channel, because typing !!help and seeing
+    // Answers briefly went to the channel, because typing ,help and seeing
     // nothing had twice been reported as the bot being broken — the log said
-    // [CMD] Vikram !!help while the room stayed silent. The owner's decision on
+    // [CMD] Vikram ,help while the room stayed silent. The owner's decision on
     // seeing that fixed: "this should appear as notice it shouldnt be seen by
     // other users."
     //
@@ -6006,7 +6072,7 @@ function handleCommand(chan, nick, message) {
     // every command an interruption for everyone else — which is the thing this
     // bot has been trimmed of repeatedly. The discoverability problem was never
     // really the destination; it was that nobody had said where the answers go.
-    // !!help now says so in its own first line.
+    // ,help now says so in its own first line.
     //
     // CMD_REPLY=channel flips it back for a room that would rather see them.
     // Moderation announcements are unaffected: those still go to the channel,
@@ -6019,8 +6085,8 @@ function handleCommand(chan, nick, message) {
         notice(nick, m);
     };
 
-    // The game claims its own commands first. !!join with no argument joins a
-    // lobby; !!join #room stays the admin channel command underneath.
+    // The game claims its own commands first. ,join with no argument joins a
+    // lobby; ,join #room stays the admin channel command underneath.
     if (game.handle(nick, chan, cmd, args, hostOf.get(nick.toLowerCase()))) return;
     // The simple party games (numguess, …) live in the games room; findit is a
     // different, multi-room game and claims its commands first.
@@ -6028,7 +6094,7 @@ function handleCommand(chan, nick, message) {
     // The shooting game. After the party games, before fun: it shares no verb
     // with either, and its answers belong in the room rather than in a notice.
     if (shoot.handle(nick, chan, cmd, args)) return;
-    // Fun comes after the game (a compartment's !!fix is not a joke) and before
+    // Fun comes after the game (a compartment's ,fix is not a joke) and before
     // moderation commands, which it shares no names with.
     if (fun.handle(nick, chan, cmd, args)) return;
 
@@ -6041,14 +6107,14 @@ function handleCommand(chan, nick, message) {
         // line silently at ~512 bytes too, so the tail was being lost.
         // SHORT by default, with the rest on request.
         //
-        // The owner: "think the !!help option is spamming too much information
-        // just give it main !! command so it dont spam too much." He is right, and
+        // The owner: "think the ,help option is spamming too much information
+        // just give it main , command so it dont spam too much." He is right, and
         // it was not only noise — it was the reason commands looked broken.
         //
         // Help was ten lines. The pacer sends about two lines a second (five got
-        // the bot killed for flooding), so ONE !!help spent roughly five seconds
+        // the bot killed for flooding), so ONE ,help spent roughly five seconds
         // of the bot's entire outbound budget, and everything typed in that window
-        // queued behind it. Measured: !!recruit on, !!info and !!ask all answered
+        // queued behind it. Measured: ,recruit on, ,info and ,ask all answered
         // correctly and arrived one command late, which from the room is
         // indistinguishable from a dead bot — and produces more typing, which
         // makes it worse.
@@ -6061,52 +6127,52 @@ function handleCommand(chan, nick, message) {
             // what they can use; a normal user is never told the other lists exist.
             const topic = (args[0] || '').toLowerCase();
             if (!topic) {
-                reply('\x02!!seen <nick>\x02 · \x02!!info\x02 (about you) · \x02!!rules\x02 · \x02!!status\x02 · '
-                    + '\x02!!yt <song>\x02 · \x02!!findit\x02 · \x02!!numguess\x02 · \x02!!shoot\x02 (type \x02shoot\x02 to fire) · '
-                    + '\x02!!shootstats\x02 · \x02!!img <what to draw>\x02 (a picture, posted as a link) · '
-                    + '\x02!!speak <text>\x02 (a voice clip, English). More: \x02!!help fun\x02. I answer you privately, never in the room.');
+                reply('\x02,seen <nick>\x02 · \x02,info\x02 (about you) · \x02,rules\x02 · \x02,status\x02 · '
+                    + '\x02,yt <song>\x02 · \x02,findit\x02 · \x02,numguess\x02 · \x02,shoot\x02 (type \x02shoot\x02 to fire) · '
+                    + '\x02,shootstats\x02 · \x02,img <what to draw>\x02 (a picture, posted as a link) · '
+                    + '\x02,speak <text>\x02 (a voice clip, English). More: \x02,help fun\x02. I answer you privately, never in the room.');
                 if (isTrusted(nick) || admin) {
                     reply('Being targeted? Say \x02shazam\x02 and whoever is attacking you is removed.');
                 }
-                if (admin) reply('Operators: \x02!!help mods\x02' + (owner ? ' · \x02!!help owner\x02' : '') + '.');
+                if (admin) reply('Operators: \x02,help mods\x02' + (owner ? ' · \x02,help owner\x02' : '') + '.');
                 break;
             }
             if (topic === 'fun') {
-                reply('\x02Fun\x02: !!8ball <q> · !!ship <a> <b> · !!hug|!!pat|!!slap|!!bite <nick> · '
-                    + '!!fortune · !!vibe · !!rip · !!ask <q> · !!icebreaker · !!story · '
-                    + '!!toast <nick> · !!hotseat <nick> · !!dadjoke · !!fact · !!wyr · '
-                    + '!!truth · !!dare · !!pickup · !!compliment <nick> · !!howvampire <nick> · '
-                    + '!!yt <search>');
-                reply('\x02Games\x02: \x02!!findit\x02 · \x02!!numguess\x02 · \x02!!shoot\x02 — '
+                reply('\x02Fun\x02: ,8ball <q> · ,ship <a> <b> · ,hug|,pat|,slap|,bite <nick> · '
+                    + ',fortune · ,vibe · ,rip · ,ask <q> · ,icebreaker · ,story · '
+                    + ',toast <nick> · ,hotseat <nick> · ,dadjoke · ,fact · ,wyr · '
+                    + ',truth · ,dare · ,pickup · ,compliment <nick> · ,howvampire <nick> · '
+                    + ',yt <search>');
+                reply('\x02Games\x02: \x02,findit\x02 · \x02,numguess\x02 · \x02,shoot\x02 — '
                     + 'a target goes up and the room types \x02shoot\x02 to fire · '
-                    + '\x02!!shoot spare <nick>\x02 cancels a loss · \x02!!shoot end\x02 stops it · '
-                    + '\x02!!shootstats\x02 is the board.');
+                    + '\x02,shoot spare <nick>\x02 cancels a loss · \x02,shoot end\x02 stops it · '
+                    + '\x02,shootstats\x02 is the board.');
                 break;
             }
             if (topic === 'mods' && admin) {
                 reply('\x02Just say it\x02: \x02Dracula kick <nick>\x02 — also ban, unban, mute, '
-                    + 'unmute, voice, devoice, warn. Plain English, no !!, reason optional.');
-                reply('\x02People\x02: !!info <nick> (anyone) · !!find <host> · !!unquiet · !!unwarn · '
-                    + '!!protect add|remove · !!hardban · !!trust add|del|seed (trust add also lifts a ban-list entry) · '
-                    + '!!untrust add|del|seed · !!autoban add|remove|list · !!whitelist');
-                reply('\x02Ban list\x02 (kept on GitHub, enforced on join): !!banlist · !!banlist find <text> · '
-                    + '!!banlist add <nick|mask> [reason] · !!banlist del <nick|mask>');
-                reply('\x02Room\x02: !!moderate · !!active · !!mod on|off (this room: !!mod on|off #room) · !!door · '
-                    + '!!letin · !!autovoice · !!history · !!fun · !!topic (today\'s topic) · !!announce · '
-                    + '!!mass kick|ban|voice|devoice');
-                reply('\x02Bot\x02: !!join|!!part #room · !!rooms · !!access · '
-                    + '!!host on|off|status (welcomes, icebreakers, invites; an owner\'s on can only be undone by an owner) · '
-                    + '!!recruit on|off|now|all · !!hopup [now] · !!badword · !!strict · !!linkfilter · !!raidguard · '
-                    + '!!sentient · !!nick now|back|status');
+                    + 'unmute, voice, devoice, warn. Plain English, no prefix, reason optional.');
+                reply('\x02People\x02: ,info <nick> (anyone) · ,find <host> · ,unquiet · ,unwarn · '
+                    + ',protect add|remove · ,hardban · ,trust add|del|seed (trust add also lifts a ban-list entry) · '
+                    + ',untrust add|del|seed · ,autoban add|remove|list · ,whitelist');
+                reply('\x02Ban list\x02 (kept on GitHub, enforced on join): ,banlist · ,banlist find <text> · '
+                    + ',banlist add <nick|mask> [reason] · ,banlist del <nick|mask>');
+                reply('\x02Room\x02: ,moderate · ,active · ,mod on|off (this room: ,mod on|off #room) · ,door · '
+                    + ',letin · ,autovoice · ,history · ,fun · ,topic (today\'s topic) · ,announce · '
+                    + ',mass kick|ban|voice|devoice');
+                reply('\x02Bot\x02: ,join|,part #room · ,rooms · ,access · '
+                    + ',host on|off|status (welcomes, icebreakers, invites; an owner\'s on can only be undone by an owner) · '
+                    + ',recruit on|off|now|all · ,hopup [now] · ,badword · ,strict · ,linkfilter · ,raidguard · '
+                    + ',sentient · ,nick now|back|status');
                 break;
             }
             if (topic === 'owner' && owner) {
-                reply('\x02Where I speak\x02: only #batcave by myself. \x02!!ai on #room\x02 lets me talk in another room, '
-                    + '\x02!!ai off #room\x02 silences it again (works from anywhere). \x02!!mod on|off #room\x02 '
-                    + 'moderates one room. \x02!!nsfw on|off\x02 makes this room adult (uncensored models, no '
+                reply('\x02Where I speak\x02: only #batcave by myself. \x02,ai on #room\x02 lets me talk in another room, '
+                    + '\x02,ai off #room\x02 silences it again (works from anywhere). \x02,mod on|off #room\x02 '
+                    + 'moderates one room. \x02,nsfw on|off\x02 makes this room adult (uncensored models, no '
                     + 'swearing warnings).');
-                reply('\x02Lists & keys\x02: \x02!!banlist import\x02 moves the channel\'s bans to GitHub and clears '
-                    + 'them from the channel · \x02!!aicheck\x02 tests every AI key and shows what each has left today. '
+                reply('\x02Lists & keys\x02: \x02,banlist import\x02 moves the channel\'s bans to GitHub and clears '
+                    + 'them from the channel · \x02,aicheck\x02 tests every AI key and shows what each has left today. '
                     + 'If someone takes your ops or bans you, I give it back and kick them.');
                 reply('\x02While you are away\x02 (no Vikram/Vampire in #batcave): I answer anyone who mentions you '
                     + 'and join conversations on my own now and then. The moment you are back, I go quiet again.');
@@ -6117,11 +6183,11 @@ function handleCommand(chan, nick, message) {
                 // denied by out-of-date state is recognised on the retry.
                 try { send(`WHO ${chan} %cuhnar,152`); } catch (_e) {}
             }
-            reply('Try \x02!!help\x02 or \x02!!help fun\x02.');
+            reply('Try \x02,help\x02 or \x02,help fun\x02.');
             break;
         }
         case 'seen': {
-            if (!target) { reply( 'Usage: !!seen <nick>'); break; }
+            if (!target) { reply( 'Usage: ,seen <nick>'); break; }
             const st = seenUsers[target.toLowerCase()];
             reply( st ? `${target} was last active ${ago(st)}.` : `I haven't seen ${target} since I rose.`);
             break;
@@ -6142,7 +6208,7 @@ function handleCommand(chan, nick, message) {
             // Someone else's host, account and other names are for the mods; a
             // normal user can only look themselves up (it leaked hosts before).
             if (target && target.toLowerCase() !== nick.toLowerCase() && !admin) {
-                reply('You can check yourself with !!info. Looking up other people is for the operators.');
+                reply('You can check yourself with ,info. Looking up other people is for the operators.');
                 break;
             }
             const who = target || nick;
@@ -6205,18 +6271,18 @@ function handleCommand(chan, nick, message) {
             send(`USERHOST ${who}`);
             break;
         }
-        // !!find <host> — every nick seen on a host/cloak. The reverse of !!info,
+        // ,find <host> — every nick seen on a host/cloak. The reverse of ,info,
         // for "who else is this person". Answers from the watch index (the nicks
         // seen on that host in rooms the bot sits in) and also fires a WHO at the
         // host in case the server allows it — but on this network WHO-by-mask is
         // oper-only, so the index is usually the whole answer.
         case 'find': {
             // Operator-only: sweeping by host enumerates who-else-is-here without
-            // needing a nick, a broader lookup than !!info. Advertised under
-            // !!help mods, so gate it to match.
+            // needing a nick, a broader lookup than ,info. Advertised under
+            // ,help mods, so gate it to match.
             if (!admin) { reply('That lookup is for operators.'); break; }
             const q = (args[0] || '').split('@').pop().toLowerCase().trim();
-            if (!q || !q.includes('.')) { reply('Usage: !!find <host>  e.g. !!find okpmlo.threembb.co.uk'); break; }
+            if (!q || !q.includes('.')) { reply('Usage: ,find <host>  e.g. ,find okpmlo.threembb.co.uk'); break; }
             // Local index: exact host, or a host that ends with the query (so a
             // base domain finds its subdomains too).
             const local = new Set();
@@ -6267,7 +6333,7 @@ function handleCommand(chan, nick, message) {
                 const armedFor = Math.max(0, Math.ceil((armedUntil - Date.now()) / 60000));
                 reply(`AI moderation is \x02${aiActive ? 'ON' : armedFor ? `ARMED (${armedFor}m left)` : 'OFF (cool)'}\x02. `
                     + 'In cool mode the severe word list, solicitation, raid guard and auto-bans '
-                    + 'still act — only the model stops removing people. !!active on|off');
+                    + 'still act — only the model stops removing people. ,active on|off');
             }
             break;
         }
@@ -6312,17 +6378,17 @@ function handleCommand(chan, nick, message) {
                 say(chan, '\x0306[DOOR]\x03 The room is open again.');
                 log('MOD', `${nick} opened ${chan} (-i).`);
             } else {
-                reply('\x02!!door on\x02 makes the room invite-only. Trusted regulars still '
+                reply('\x02,door on\x02 makes the room invite-only. Trusted regulars still '
                     + 'walk in — they get an invite exception on their ACCOUNT — and everybody '
                     + 'the recruiter asks in still arrives, because an INVITE waives +i. '
-                    + 'Anybody else knocks. \x02!!door sync\x02 refreshes the exceptions after '
-                    + 'trust changes, \x02!!door off\x02 reopens the room.');
+                    + 'Anybody else knocks. \x02,door sync\x02 refreshes the exceptions after '
+                    + 'trust changes, \x02,door off\x02 reopens the room.');
             }
             break;
         }
         case 'letin': {
             if (!admin) { reply('Access denied.'); break; }
-            if (!target) { reply('Usage: !!letin <nick>'); break; }
+            if (!target) { reply('Usage: ,letin <nick>'); break; }
             send(`INVITE ${target} ${chan}`);
             // An operator letting somebody in vouches for them: they must not
             // then be met at the door and asked to register.
@@ -6344,7 +6410,7 @@ function handleCommand(chan, nick, message) {
         // a devoice, and clearing one without the other is half an apology.
         case 'unwarn': {
             if (!admin) { reply('Access denied.'); break; }
-            if (!target) { reply('Usage: !!unwarn <nick>'); break; }
+            if (!target) { reply('Usage: ,unwarn <nick>'); break; }
             const k = target.toLowerCase();
             const had = warns.get(k) || 0;
             if (!had) { reply(`${target} has no strikes to clear.`); break; }
@@ -6365,7 +6431,7 @@ function handleCommand(chan, nick, message) {
         // watched set, or the bot sits there moderating nothing (isOurChannel
         // gates every handler).
         case 'join': {
-            if (!admin || !target) { if (admin) reply( 'Usage: !!join #room'); break; }
+            if (!admin || !target) { if (admin) reply( 'Usage: ,join #room'); break; }
             const room = target.startsWith('#') ? target : '#' + target;
             if (isOurChannel(room)) { reply( `Already in ${room}.`); break; }
             channelSet.add(chanKey(room));
@@ -6394,13 +6460,13 @@ function handleCommand(chan, nick, message) {
             reply( `Watching: ${config.channels.map((c) => `${c}${opped.has(chanKey(c)) ? '(op)' : ''}`).join(', ')}`);
             break;
 
-        // Per-room AI toggle (feature #25). The owner wants !!join'd guest
+        // Per-room AI toggle (feature #25). The owner wants ,join'd guest
         // rooms silent by default, with a per-room opt-in. Home rooms stay on
         // unless explicitly turned off. State persists across restarts.
         case 'ai': {
             if (!isOwner(nick)) { reply('Owner only.'); break; }
             const arg = (args[0] || '').toLowerCase();
-            // "!!ai on #room" works from anywhere (owner, 2026-11-29).
+            // ",ai on #room" works from anywhere (owner, 2026-11-29).
             if ((args[1] || '').startsWith('#')) chan = args[1];
             const k = chanKey(chan);
             const isHome = homeChannels.has(k);
@@ -6420,14 +6486,14 @@ function handleCommand(chan, nick, message) {
             } else if (arg === 'status' || !arg) {
                 const on = isAiEnabled(chan);
                 reply(`AI in ${chan}: ${on ? 'ON' : 'OFF'}. `
-                    + (isMain ? 'Main room — I always speak here.' : `${mayPostIn(chan) ? 'I may speak here.' : 'Silent here'} — !!ai on|off.`));
+                    + (isMain ? 'Main room — I always speak here.' : `${mayPostIn(chan) ? 'I may speak here.' : 'Silent here'} — ,ai on|off.`));
             } else {
-                reply('Usage: !!AI on | off | status');
+                reply('Usage: ,AI on | off | status');
             }
             break;
         }
 
-        // !!nsfw on | off | status — owner-only playful adult-humour register.
+        // ,nsfw on | off | status — owner-only playful adult-humour register.
         // Does NOT bypass the badword / threat / SEVERE_WORDS filters. Opens
         // room for innuendo and spicy jokes in the AI's register when ON.
         case 'nsfw': {
@@ -6445,9 +6511,9 @@ function handleCommand(chan, nick, message) {
                 reply(`NSFW mode in ${chan}: OFF`);
             } else if (arg === 'status' || !arg) {
                 const on = nsfwRooms.has(k);
-                reply(`NSFW in ${chan}: ${on ? 'ON' : 'OFF'}. Toggle with !!nsfw on|off.`);
+                reply(`NSFW in ${chan}: ${on ? 'ON' : 'OFF'}. Toggle with ,nsfw on|off.`);
             } else {
-                reply('Usage: !!nsfw on | off | status');
+                reply('Usage: ,nsfw on | off | status');
             }
             break;
         }
@@ -6459,7 +6525,7 @@ function handleCommand(chan, nick, message) {
             if (!admin) { reply('Access denied.'); break; }
             const action = (args[0] || '').toLowerCase();
             if (!['kick', 'ban', 'voice', 'devoice'].includes(action)) {
-                reply( 'Usage: !!mass kick|ban|voice|devoice'); break;
+                reply( 'Usage: ,mass kick|ban|voice|devoice'); break;
             }
             if (!requireOps(chan, `mass ${action}`)) break;
             // isExempt() alone is NOT enough here: whitelisted users were removed
@@ -6478,14 +6544,14 @@ function handleCommand(chan, nick, message) {
                 const preview = targets.slice(0, 8).join(', ') + (targets.length > 8 ? `, +${targets.length - 8} more` : '');
                 reply( `\x0304[MOD]\x03 mass ${action} would remove \x02${targets.length}\x02 user(s): ${preview}. `
                     + `Protected and skipped: ${[...members.get(chanKey(chan)) || []].length - targets.length}. `
-                    + `Type \x02!!mass ${action} confirm\x02 within 30s to go ahead.`);
+                    + `Type \x02,mass ${action} confirm\x02 within 30s to go ahead.`);
                 break;
             }
             if (destructive) {
                 const ok = massPending && massPending.chan === chanKey(chan)
                     && massPending.action === action && Date.now() - massPending.at < 30000;
                 massPending = null;
-                if (!ok) { reply( `Nothing pending — run \x02!!mass ${action}\x02 first.`); break; }
+                if (!ok) { reply( `Nothing pending — run \x02,mass ${action}\x02 first.`); break; }
             }
             reply( `\x0304[MOD]\x03 mass ${action} on ${targets.length} user(s). 🦇`);
             targets.forEach((n, i) => setTimeout(() => {
@@ -6513,15 +6579,15 @@ function handleCommand(chan, nick, message) {
                 reply(hadMask ? `Removed ${m} (${protectMasks.size} left) — +e exception cleared.`
                     : `${who} was not in the mask list — nothing to remove.`);
             } else if (args[0] && !['list', 'status'].includes(args[0].toLowerCase())) {
-                // A bare "!!protect <nick>" — they meant to add. The owner typed
+                // A bare ",protect <nick>" — they meant to add. The owner typed
                 // exactly this to save a falsely-flagged newcomer and got the
                 // KICK_PROTECT status instead, which reads as "it did nothing".
-                reply(`Did you mean \x02!!protect add ${args[0]}\x02? Use !!protect add|remove <nick|mask>.`);
+                reply(`Did you mean \x02,protect add ${args[0]}\x02? Use ,protect add|remove <nick|mask>.`);
             } else {
                 reply(KICK_PROTECT
                     ? `Kick-protection is ON: all ${whitelist.size} whitelisted users`
                       + `${protectMasks.size ? ' + masks: ' + [...protectMasks].join(', ') : ''}. `
-                      + 'Use !!protect add|remove <nick|mask>.'
+                      + 'Use ,protect add|remove <nick|mask>.'
                     : 'Kick-protection is OFF — a kick by any moderator stands, and '
                       + 'nobody is invited back or unbanned. Set KICK_PROTECT=on to change that.');
             }
@@ -6531,7 +6597,7 @@ function handleCommand(chan, nick, message) {
         // of also covering others on that block, which is why it is deliberate
         // and separate rather than the default.
         case 'hardban': {
-            if (!admin || !target) { if (admin) reply( 'Usage: !!hardban <nick>'); break; }
+            if (!admin || !target) { if (admin) reply( 'Usage: ,hardban <nick>'); break; }
             const wide = banMask(target, true);
             const seen = banMask(target, false);
             if (wide === seen) {
@@ -6543,7 +6609,7 @@ function handleCommand(chan, nick, message) {
             autobanMasks.add(wide);
             reply( `\x0304[MOD]\x03 ${target} hard-banned as \x02${wide}\x02 — this survives a `
                 + 'reconnect, and covers others on the same network block. '
-                + `\x02!!autoban remove ${wide}\x02 to lift it.`);
+                + `\x02,autoban remove ${wide}\x02 to lift it.`);
             break;
         }
         case 'autoban':
@@ -6562,7 +6628,7 @@ function handleCommand(chan, nick, message) {
                 autobanMasks.delete(m);
                 reply( `Removed ${m} (${autobanMasks.size} left).`);
             }
-            else reply( `Auto-ban masks (${autobanMasks.size}): ${[...autobanMasks].join(', ') || '(none)'}. Use !!autoban add|remove <mask>.`);
+            else reply( `Auto-ban masks (${autobanMasks.size}): ${[...autobanMasks].join(', ') || '(none)'}. Use ,autoban add|remove <mask>.`);
             break;
             send(`PRIVMSG ChanServ :CLEAR ${chan} BANS`);
             reply( '\x0304[MOD]\x03 Clearing every ban via ChanServ.');
@@ -6573,7 +6639,7 @@ function handleCommand(chan, nick, message) {
             if (!admin) { reply('Access denied.'); break; }
             if (args[0] === 'on') { strictNicks = true; reply( '\x0304[MOD]\x03 Strict mode ON — offensive nicks are removed on sight.'); }
             else if (args[0] === 'off') { strictNicks = false; reply( 'Strict mode OFF.'); }
-            else reply( `Strict mode is ${strictNicks ? 'ON' : 'OFF'}. Use !!strict on|off.`);
+            else reply( `Strict mode is ${strictNicks ? 'ON' : 'OFF'}. Use ,strict on|off.`);
             break;
         // Channel history is a channel MODE on InspIRCd (chanhistory), not a
         // ChanServ command: +H <lines>:<duration>, -H to clear. We are opped in
@@ -6582,7 +6648,7 @@ function handleCommand(chan, nick, message) {
         // changes an hour — so there has to be a way to say "now", and a way to
         // put it back without waiting for something to go wrong first.
         //
-        // There is no !!nick <name>: letting an operator pick any name at all
+        // There is no ,nick <name>: letting an operator pick any name at all
         // turns the bot into a way to wear somebody else's, and the pool is
         // where that decision belongs.
         case 'nick': {
@@ -6612,19 +6678,19 @@ function handleCommand(chan, nick, message) {
                 reply(rotateNick() ? 'Changing.' : 'Not now — the room is locked down, or one is already in flight.');
                 break;
             }
-            reply('Usage: !!nick now · !!nick back · !!nick status');
+            reply('Usage: ,nick now · ,nick back · ,nick status');
             break;
         }
         case 'history': {
             if (!admin) { reply( 'Access denied.'); break; }
             const sub = (args[0] || '').toLowerCase();
             if (sub !== 'on' && sub !== 'off') {
-                reply( `Usage: !!history on [lines:duration]  ·  !!history off   (default ${historySpec})`);
+                reply( `Usage: ,history on [lines:duration]  ·  ,history off   (default ${historySpec})`);
                 break;
             }
             const spec = sub === 'on' ? (args[1] || historySpec) : '';
             if (sub === 'on' && !/^\d+:\d+[smhdw]$/i.test(spec)) {
-                reply( 'Format is lines:duration — e.g. !!history on 50:3d');
+                reply( 'Format is lines:duration — e.g. ,history on 50:3d');
                 break;
             }
             const replies = [];
@@ -6642,7 +6708,7 @@ function handleCommand(chan, nick, message) {
         }
         case 'mod': {
             if (!admin) { reply('Access denied.'); break; }
-            // "!!mod on|off #room" — one room, from anywhere (owner only for a
+            // ",mod on|off #room" — one room, from anywhere (owner only for a
             // room other than this one). Without a room: everywhere, as before.
             const room = (args[1] || '').startsWith('#') ? args[1] : '';
             if (room) {
@@ -6656,31 +6722,31 @@ function handleCommand(chan, nick, message) {
                 // merely watch (a recruit source) is handled as watch-only.
                 const inIt = isOurChannel(room);
                 reply(`Moderation in ${room}: ${moderationOff(room) ? 'OFF' : 'ON'}`
-                    + (!home && !inIt ? ` — it is not one of my rooms yet; !!join ${room} first.` : '')
+                    + (!home && !inIt ? ` — it is not one of my rooms yet; ,join ${room} first.` : '')
                     + (!home && !opped.has(rk) && inIt ? ' — I need ops there to act.' : '')
-                    + (home ? '' : ' (I act silently there; nothing is posted unless !!ai is on).'));
+                    + (home ? '' : ' (I act silently there; nothing is posted unless ,ai is on).'));
                 break;
             }
             if (args[0] === 'on') { modEnabled = true; reply( '\x0304[MOD]\x03 Auto-moderation ON.'); }
             else if (args[0] === 'off') { modEnabled = false; reply( '\x0304[MOD]\x03 Auto-moderation OFF — only severe words and kick-protection remain.'); }
-            else reply( `Auto-moderation is ${modEnabled ? 'ON' : 'OFF'} everywhere. !!mod on|off [#room]`);
+            else reply( `Auto-moderation is ${modEnabled ? 'ON' : 'OFF'} everywhere. ,mod on|off [#room]`);
             break;
         }
         case 'unquiet':
             if (!admin) { reply('Access denied.'); break; }
-            if (!target) { reply('Usage: !!unquiet <nick>'); break; }
+            if (!target) { reply('Usage: ,unquiet <nick>'); break; }
             send(`MODE ${chan} -q ${target}!*@*`);
             reply( `Cleared any quiet on ${target}.`);
             break;
         // There was no way to know whether the AI layer actually worked until
         // abuse happened and it either acted or silently did not. This makes one
         // real call and reports which key and model answered — never the value.
-        // !!yt <search> — post the top YouTube hit. Anyone may use it; it is a
+        // ,yt <search> — post the top YouTube hit. Anyone may use it; it is a
         // share, so the result goes to the room, not a private notice. Needs
         // YOUTUBE_API_KEY (a repo secret); without it the command says so.
         case 'yt': {
-            const query = message.replace(/^\s*\S+\s*/, '').trim();   // everything after "!!yt"
-            if (!query) { reply('Usage: !!yt <search>  e.g. !!yt lofi beats'); break; }
+            const query = message.replace(/^\s*\S+\s*/, '').trim();   // everything after ",yt"
+            if (!query) { reply('Usage: ,yt <search>  e.g. ,yt lofi beats'); break; }
             if (!config.youtubeKey) {
                 reply('YouTube is not configured — set the YOUTUBE_API_KEY secret and I will find videos.');
                 break;
@@ -6775,7 +6841,7 @@ function handleCommand(chan, nick, message) {
                         out.push(`Pollinations ${a ? `OK ${Date.now() - t}ms` : 'empty'}`);
                     } catch (e) { out.push(`Pollinations ${String(e.message || e).slice(0, 45)}`); }
                 } else out.push('Pollinations(no key)');
-                // The uncensored providers used in !!nsfw rooms, each on its own.
+                // The uncensored providers used in ,nsfw rooms, each on its own.
                 try { out.push(...(await adultAi.probeEach()).map((x) => `adult:${x}`)); } catch (e) { /* best-effort */ }
                 const nowB = Date.now();
                 const benched = [...providerBench].filter(([, u]) => u > nowB)
@@ -6825,7 +6891,7 @@ function handleCommand(chan, nick, message) {
         // should be made looking at this output, not blind.
         // Trim the moderator list down to a keep-list. Reads ChanServ's own
         // listing first, previews exactly what would go, and does nothing until
-        // confirmed — !!mass removed thirty regulars in one command, and an
+        // confirmed — ,mass removed thirty regulars in one command, and an
         // access list is harder to rebuild than a room.
         case 'access': {
             if (!admin) { reply('Access denied.'); break; }
@@ -6845,7 +6911,7 @@ function handleCommand(chan, nick, message) {
         }
         case 'autovoice': {
             if (!admin) { reply('Access denied.'); break; }
-            const target = args[1] || '$registered';
+            const target = args[1] || '.registered';
             const replies = [];
             servicesReport = (m) => { if (replies.length < 6) replies.push(m.replace(/\s+/g, ' ').trim()); };
             if (args[0] === 'on') {
@@ -6883,27 +6949,27 @@ function handleCommand(chan, nick, message) {
                 say(chan, '\x0304[MOD]\x03 Moderation lifted — anyone can speak.');
             } else {
                 reply(`${chan} is ${moderatedRooms.has(ch) ? 'MODERATED (voice ladder)' : 'open'}. `
-                    + '!!moderate on|off');
+                    + ',moderate on|off');
             }
             break;
         }
         case 'host': {
-            // !!host on|off|status — host this room: greet, break lulls, invite
+            // ,host on|off|status — host this room: greet, break lulls, invite
             // while people talk, stay quiet while the chat flows. See host.js.
             if (!admin) { reply('Access denied.'); break; }
             if (!homeChannels.has(chanKey(chan))) { reply('Host mode runs in my home rooms only.'); break; }
             const sub = (args[0] || 'status').toLowerCase();
             if (sub === 'on') {
                 const st = host.on(chan);
-                st.ownerOn = st.ownerOn || owner;     // a mod's !!host on does not unlock the owner's
+                st.ownerOn = st.ownerOn || owner;     // a mod's ,host on does not unlock the owner's
                 reply(`Host mode ON in ${chan}. I greet newcomers, nudge quiet moments with an icebreaker, `
                     + 'invite a few people while the room is talking, and go quiet when the chat flows. '
-                    + '!!host off to stop.');
+                    + ',host off to stop.');
                 log('HOST', `${nick} turned host mode on in ${chan}`);
             } else if (sub === 'off') {
                 if (host.lockedByOwner(chan) && !owner) {
                     reply('The owner switched host mode on here, so only the owner can switch it off.');
-                    log('HOST', `${nick} tried !!host off in ${chan} — refused, owner set it`);
+                    log('HOST', `${nick} tried ,host off in ${chan} — refused, owner set it`);
                     break;
                 }
                 host.off(chan);
@@ -6927,7 +6993,7 @@ function handleCommand(chan, nick, message) {
             }
             else if (args[0] === 'off') { recruiter.enabled = false; reply('Recruiting off.'); }
             else if (args[0] === 'now') {
-                // A number invites that many at once: !!recruit now 10.
+                // A number invites that many at once: ,recruit now 10.
                 const want = Math.min(25, Math.max(0, parseInt(args[1] || '0', 10))) || undefined;
                 const sent = recruiter.inviteRound(want);
                 if (sent.length) {
@@ -6944,7 +7010,7 @@ function handleCommand(chan, nick, message) {
                 // or solicitation). Paced by the send queue. Bounded to the
                 // recruit rooms, not the whole network.
                 if (!recruiter.enabled) {
-                    reply('Recruiting is OFF — !!recruit on first, or set RECRUIT_CHANNELS.');
+                    reply('Recruiting is OFF — ,recruit on first, or set RECRUIT_CHANNELS.');
                     break;
                 }
                 const count = recruiter.inviteAll();
@@ -6958,7 +7024,7 @@ function handleCommand(chan, nick, message) {
                     + `${recruiter.channels.length ? ` from ${recruiter.channels.join(', ')}` : ' (no channels set)'}`
                     + `; ${recruiter.invited.size} invited so far, ${recruiter.perRound} per attempt, `
                     + `next attempt ${recruiter.dueIn()}. `
-                    + '!!recruit on|off|now [n]|all');
+                    + ',recruit on|off|now [n]|all');
                 // An INVITE goes privately to whoever is invited, so the room
                 // sees nothing whether this is working perfectly or not at all.
                 // Show the last few by name, or say plainly that there are none.
@@ -6998,12 +7064,12 @@ function handleCommand(chan, nick, message) {
                 reply(`\x0304Warning:\x03 I am not in ${HOPUP_TO}, so I cannot invite into it. Add it to `
                     + 'IRC_CHANNEL and make sure I have ops there.');
             }
-            reply('\x02!!hopup now\x02 sweeps everyone already in the room once (no auto-nagging on restart).');
+            reply('\x02,hopup now\x02 sweeps everyone already in the room once (no auto-nagging on restart).');
             break;
         }
         case 'fun':
             if (!admin) { reply( 'Access denied.'); break; }
-            if (args[0] === 'on') { fun.enabled = true; reply( '🦇 Fun commands ON — !!bite, !!8ball, !!ship, !!fortune, !!rip, !!vibe, !!slap.'); }
+            if (args[0] === 'on') { fun.enabled = true; reply( '🦇 Fun commands ON — ,bite, ,8ball, ,ship, ,fortune, ,rip, ,vibe, ,slap.'); }
             else if (args[0] === 'off') { fun.enabled = false; reply( 'Fun off. Back to brooding.'); }
             else reply( `Fun is ${fun.enabled ? 'ON' : 'OFF'}.`);
             break;
@@ -7017,15 +7083,15 @@ function handleCommand(chan, nick, message) {
             else if (args[0] === 'remove' && args[1]) { badwords.delete(args[1].toLowerCase()); reply( `Removed "${args[1]}" (${badwords.size} total).`); }
             else reply( `Filter holds ${badwords.size} words.`);
             break;
-        // Trust, edited from the room and kept on the server. `!!whitelist`
+        // Trust, edited from the room and kept on the server. `,whitelist`
         // still works and still only lasts the run; this is the one that sticks.
-        // !!img <description> and !!speak <text> (media.js): a picture from
+        // ,img <description> and ,speak <text> (media.js): a picture from
         // Cloudflare or a voice clip from Groq, uploaded and posted as a link.
         case 'img':
         case 'speak': {
             const isImg = cmd === 'img';
             const what = message.replace(/^\s*\S+\s*/, '').trim();
-            if (!what) { reply(isImg ? 'Usage: !!img <what to draw>' : 'Usage: !!speak <text, up to 200 letters>'); break; }
+            if (!what) { reply(isImg ? 'Usage: ,img <what to draw>' : 'Usage: ,speak <text, up to 200 letters>'); break; }
             const no = media.refuse(what, nsfwRooms.has(chanKey(chan)));
             if (no) { reply(`Not that one — ${no}`); break; }
             const limit = owner ? '' : (isImg ? mediaLimits.ok('img', nick, 3, 40) : mediaLimits.ok('speak', nick, 5, 0));
@@ -7044,7 +7110,7 @@ function handleCommand(chan, nick, message) {
             break;
         }
         case 'banlist': {
-            // !!banlist [find <text>] — mods; import / add / del — owner or admin.
+            // ,banlist [find <text>] — mods; import / add / del — owner or admin.
             const sub = (args[0] || '').toLowerCase();
             const room = config.channels[0] || '#batcave';
             if (!admin) { reply('Access denied.'); break; }
@@ -7079,8 +7145,8 @@ function handleCommand(chan, nick, message) {
                 break;
             }
             reply(`Ban list: ${banList.size} entr${banList.size === 1 ? 'y' : 'ies'} on GitHub (${banList.bytes()} of 48000 bytes). `
-                + 'Anyone matching is kicked as they join. !!banlist import (owner: move the channel\'s bans here) · '
-                + 'find <text> · add <nick|mask> [reason] · del <nick|mask> — or !!trust add <nick|mask> to lift one.');
+                + 'Anyone matching is kicked as they join. ,banlist import (owner: move the channel\'s bans here) · '
+                + 'find <text> · add <nick|mask> [reason] · del <nick|mask> — or ,trust add <nick|mask> to lift one.');
             break;
         }
         case 'trust': {
@@ -7096,14 +7162,14 @@ function handleCommand(chan, nick, message) {
                 reply(`1. \x02/msg ChanServ REGISTER #batcave-trust\x02`);
                 reply(`2. \x02/msg ChanServ FLAGS #batcave-trust ${me} +Af\x02`);
                 reply('3. set the \x02TRUST_CHANNEL\x02 secret to \x02#batcave-trust\x02 and restart me.');
-                reply('Then \x02!!trust seed\x02 copies the current whitelist across, and '
-                    + '\x02!!trust add|del\x02 works from the room.');
+                reply('Then \x02,trust seed\x02 copies the current whitelist across, and '
+                    + '\x02,trust add|del\x02 works from the room.');
                 break;
             }
             const who = args[1];
             if (args[0] === 'add' && who) {
                 // Owner, 2026-11-29: "the only way i can remove them is to do
-                // !!trust add bannedip and this can remove it from github".
+                // ,trust add bannedip and this can remove it from github".
                 const lifted = banList.remove(who, (n) => hostOf.get(n));
                 if (lifted.length) {
                     reply(`Lifted from the ban list: ${lifted.join(', ')} — saving to GitHub…`);
@@ -7125,7 +7191,7 @@ function handleCommand(chan, nick, message) {
                         const alt = altsOf(who).find((n) => accountOf.get(n));
                         reply(`${who} was NOT stored — ChanServ keys on accounts and it did not `
                             + `accept that.${alt ? ` They are logged in as \x02${accountOf.get(alt)}\x02 `
-                            + `on another name; try \x02!!trust add ${accountOf.get(alt)}\x02.` : ''}`);
+                            + `on another name; try \x02,trust add ${accountOf.get(alt)}\x02.` : ''}`);
                     }
                 });
             } else if ((args[0] === 'del' || args[0] === 'remove') && who) {
@@ -7214,13 +7280,13 @@ function handleCommand(chan, nick, message) {
                 const live = trust.loaded && trust.size > 0;
                 reply(`Trusted (${trust.size}, from ${trust.channel}`
                     + `${live ? '' : trust.loaded
-                        ? ' — EMPTY, so the WHITELIST secret is still in charge; run !!trust seed'
+                        ? ' — EMPTY, so the WHITELIST secret is still in charge; run ,trust seed'
                         : ' — NOT yet read, using the WHITELIST secret'}): `
                     + `${trust.list().join(', ') || '(empty)'}.`);
             }
             break;
         }
-        // Kept deliberately alongside !!trust: this is the fast, blunt one for
+        // Kept deliberately alongside ,trust: this is the fast, blunt one for
         // "not this person, not today", and it does not need a trust channel.
         case 'untrust': {
             if (!admin) { reply('Access denied.'); break; }
@@ -7242,7 +7308,7 @@ function handleCommand(chan, nick, message) {
                 refreshTrust();
                 reply(`${args[1]} is no longer on the untrust list.`);
             } else if (args[0] === 'seed') {
-                // The other half of `!!trust seed`, which was missing — so the
+                // The other half of `,trust seed`, which was missing — so the
                 // trusted moved to the channel and the offenders stayed behind
                 // in a secret, which is exactly the split this was meant to end.
                 const names = [...untrust];
@@ -7279,14 +7345,14 @@ function handleCommand(chan, nick, message) {
                 reply(`Untrusted (${onChannel.length || untrust.size}): `
                     + `${(onChannel.length ? onChannel : [...untrust]).join(', ') || '(nobody)'}`
                     + `${onChannel.length ? ` — from ${trust.channel}` : ''}. `
-                    + '!!untrust add|del <nick>');
+                    + ',untrust add|del <nick>');
             }
             break;
         }
         // One concept, one command. "Whitelisted" and "trusted" were the same
         // idea with two stores and two commands, and the difference between
-        // them was invisible at the point of use: !!whitelist add edited
-        // memory for one run, !!trust add wrote to the channel and survived.
+        // them was invisible at the point of use: ,whitelist add edited
+        // memory for one run, ,trust add wrote to the channel and survived.
         // Somebody using the wrong one found their change gone within the
         // hour with nothing to explain why.
         //
@@ -7294,26 +7360,29 @@ function handleCommand(chan, nick, message) {
         // and in old notes — but it does the durable thing now, and says so.
         case 'whitelist':
             if (!admin) { reply('Access denied.'); break; }
-            reply('\x02!!whitelist\x02 is now \x02!!trust\x02 — one list, one store. '
+            reply('\x02,whitelist\x02 is now \x02,trust\x02 — one list, one store. '
                 + `It lives on ${trust.channel || '(no trust channel set)'} and survives `
                 + 'restarts, which the old whitelist did not.');
             reply(`Trusted (${whitelist.size}): ${[...whitelist].slice(0, 30).join(', ') || '(empty)'}`
                 + `${whitelist.size > 30 ? ` +${whitelist.size - 30} more` : ''}. `
-                + 'Use \x02!!trust add|del <nick>\x02.');
+                + 'Use \x02,trust add|del <nick>\x02.');
             break;
         case 'announce':
             if (!admin) { reply('Access denied.'); break; } if (!args.length) break;
             say(chan, `\x0304[ANNOUNCE]\x03 \x02${args.join(' ')}\x02`);   // for the room, by definition
             break;
-        // An unknown !! command answered NOTHING, which is the same thing a dead
-        // bot does. The owner typed !!roast, !!op and !!invite — none of them
+        // An unknown , command answered NOTHING, which is the same thing a dead
+        // bot does. The owner typed ,roast, ,op and ,invite — none of them
         // ours — got silence from all three, and reasonably concluded the bot was
         // broken: "its not working at all ... this is my 5th attempt".
         //
         // Every command answers now, even the ones that do not exist.
         default:
-            reply(`I have no \x02!!${cmd}\x02. Say \x02!!help\x02 for what I do have `
-                + '(and !!help fun, !!help mods).');
+            // With "," as the prefix, ",lol" is chat. Answer only a near miss
+            // of a real command; anything else is not meant for the bot.
+            if (!nearCommand(cmd)) { log('CMD', `ignored ${PREFIX}${cmd} — not a command`); break; }
+            reply(`I have no \x02${PREFIX}${cmd}\x02 — did you mean \x02${PREFIX}${nearCommand(cmd)}\x02? Say \x02${PREFIX}help\x02 for what I do have `
+                + '(and ,help fun, ,help mods).');
             break;
     }
 }
@@ -7383,7 +7452,7 @@ function connect() {
         // Drop the outbound backlog on disconnect. It is stale room state —
         // voices, modes and invites for who was present BEFORE the drop — and if
         // left in place it re-floods the instant we reconnect, which is exactly
-        // the "RecvQ exceeded" crash loop (a big !!recruit all dump outran the
+        // the "RecvQ exceeded" crash loop (a big ,recruit all dump outran the
         // server, got us killed, and the leftover queue killed us again on every
         // reconnect). Losing a few stale queued lines is the right trade.
         if (outQueue.length > 20) {
@@ -7769,7 +7838,7 @@ function handleLine(line) {
             if (h) hostOf.set(newNick.toLowerCase(), h);
             // The ACCOUNT travels with them too. It did not, and it cost a
             // real trust entry: Amant renamed to Sautela_Baby, the owner ran
-            // "!!trust add sautela_baby", and ChanServ refused — "not
+            // ",trust add sautela_baby", and ChanServ refused — "not
             // registered" — because the bot had forgotten he was logged in as
             // Amant and sent the NICK. A rename does not log anybody out;
             // WHOIS said "is logged in as Amant" the whole time.
@@ -8118,7 +8187,7 @@ function handleLine(line) {
         absorbRegulars(nick, String(msg).trim());
         return;
     }
-    // The server's verdict on a !!history MODE change: 472 unknown mode char
+    // The server's verdict on a ,history MODE change: 472 unknown mode char
     // (chanhistory not loaded), 482 not opped, 467/461 malformed. Silence means
     // it was accepted.
     if (historyReport && ['472', '482', '467', '461', '696'].includes(command)) {
@@ -8145,13 +8214,13 @@ function handleLine(line) {
     // ChanServ is going to refuse is a flood, not persistence.
     // Recruit-channel ban: 474 "Cannot join (banned)" for a room in the
     // recruiter's list. Mark it banned so joinRecruitRooms stops hammering
-    // every 5 min, and so !!recruit explain() reports it accurately. Once
+    // every 5 min, and so ,recruit explain() reports it accurately. Once
     // per entry — a flapping ban would otherwise spam the owner.
     if (command === '474' && params[1] && !isOurChannel(params[1])
             && recruiter && recruiter.channels.some((c) => chanKey(c) === chanKey(params[1]))) {
         if (recruiter.markBanned(params[1], '474')) {
             // Silent backoff (owner request 2026-10-09): markBanned keeps us
-            // from rejoining for 24h and !!recruit explain still reports
+            // from rejoining for 24h and ,recruit explain still reports
             // banned rooms on demand, so an owner NOTICE every time a 474
             // arrives was pure noise in the home channel. The WARN below
             // stays — that's the bot's own log, not visible on IRC.
@@ -8182,7 +8251,7 @@ function handleLine(line) {
         setTimeout(() => { if (!members.has(key)) send(`JOIN ${chan}`); }, 4000);
         return;
     }
-    // !!banlist import: collect the channel's bans (367), then on the end (368)
+    // ,banlist import: collect the channel's bans (367), then on the end (368)
     // save the plain ones to GitHub and only THEN clear them from the channel.
     if (command === '367' && banImport && chanKey(params[1] || '') === chanKey(banImport.chan)) {
         if (params[2]) banImport.masks.push(params[2]);
@@ -8281,11 +8350,19 @@ function handleLine(line) {
             //
             // Never mirrored: anything a SERVICE set. ChanServ enforcing its own
             // AKICK list, written back into that list, is a loop.
+            // Nor anything WE did: ,banlist import cleared 197 bans from the
+            // channel and this branch read each one as a moderator lifting it —
+            // 197 AKICK DELs, ChanServ's flood protection, and AKICK entries gone
+            // (2026-11-29). Our own temporary bans must not become permanent
+            // AKICKs either.
             if ((ch === 'b' || ch === 'I') && nick && BAN_PERSIST
                 && !/serv$|^chanbot$/i.test(nick)) {
                 const mask = targets[ti] || '';
+                // Our OWN removals never touch AKICK, and our temporary ban-list
+                // bans never become permanent AKICKs. Our real bans still do.
+                const ownSkip = isMe(nick) && (ch === 'b' && (!adding || tempBanMasks.has(mask.toLowerCase())));
                 // A bare nick is not a mask and would store the wrong thing.
-                if (mask && mask.includes('@')) {
+                if (mask && mask.includes('@') && !ownSkip) {
                     if (ch === 'b' && adding) {
                         send(`PRIVMSG ChanServ :AKICK ${tgt} ADD ${mask} !P Set by ${nick} in ${tgt}`);
                         log('MOD', `Mirrored ${nick}'s ban on ${mask} into AKICK so it survives a reset. `
@@ -8467,7 +8544,7 @@ function handleLine(line) {
         if (n) {
             accountOf.set(n.toLowerCase(), (acct && acct !== '0') ? acct : '');
             if (user && host) { hostOf.set(n.toLowerCase(), `${user}@${host}`); rememberHost(n, `${user}@${host}`); }
-            // Feed an in-flight !!find, in case the server answered a host WHO.
+            // Feed an in-flight ,find, in case the server answered a host WHO.
             if (findState && host) {
                 const h = String(host).toLowerCase();
                 if (h === findState.host || h.endsWith(`.${findState.host}`) || h.endsWith(findState.host)) {
@@ -8617,7 +8694,7 @@ function handleLine(line) {
         hostOf.set(params[5].toLowerCase(), `${params[2]}@${params[3]}`);
         rememberHost(params[5], `${params[2]}@${params[3]}`);
         carryIn(params[5], params.slice(7).join(' ').replace(/^:\d+\s*/, ''));
-        // Feed an in-flight !!find: this WHO reply's host may be the one asked for.
+        // Feed an in-flight ,find: this WHO reply's host may be the one asked for.
         if (findState) {
             const h = String(params[3]).toLowerCase();
             if (h === findState.host || h.endsWith(`.${findState.host}`) || h.endsWith(findState.host)) {
@@ -8669,7 +8746,7 @@ function handleLine(line) {
         // restarts on every push, so a live room got the same line four or more
         // times a day for no news at all.
         //
-        // The part worth keeping — telling a newcomer that !!help exists —
+        // The part worth keeping — telling a newcomer that ,help exists —
         // belongs to ChanServ ENTRYMSG, which shows it to each person as they
         // arrive, once, and survives every restart. Persistent things go to
         // services; the bot only says something when something happened.
@@ -8875,7 +8952,7 @@ function handleLine(line) {
             for (const m of channelMods()) {
                 notice(m, `\x0304[WATCH]\x03 \x02${nick}\x02 just arrived in ${c} — heard `
                     + `advertising this room in ${where}. Muted for ${watchMuteMin}m. `
-                    + `\x02!!unwarn ${nick}\x02 to clear it.`);
+                    + `\x02,unwarn ${nick}\x02 to clear it.`);
                 for (const e of evidence.slice(0, 2)) {
                     notice(m, `  ${e.chan} — ${e.why}: "${e.text}"`);
                 }
@@ -8964,7 +9041,7 @@ function handleLine(line) {
             for (const m of mods) {
                 notice(m, `\x0304[WATCH]\x03 \x02${nick}\x02 is ${heard.why} in ${where}. `
                     + `Not here yet — they will arrive without voice. `
-                    + `\x02!!info ${nick}\x02 for detail, \x02!!unwarn ${nick}\x02 to clear it.`);
+                    + `\x02,info ${nick}\x02 for detail, \x02,unwarn ${nick}\x02 to clear it.`);
             }
             log('MOD', `Watch: ${nick} ${heard.why} in ${tgt}`);
             // The precaution, which is the part that was missing. One hostile
@@ -8984,7 +9061,7 @@ function handleLine(line) {
         // promotion check only does anything once they are past the bar.
         // askRegistration + gainTrust touch state the room sees (ChanServ
         // FLAGS + a user NOTICE), so they ONLY fire for home channels —
-        // !!join'd rooms are silent observers and must not be the lever that
+        // ,join'd rooms are silent observers and must not be the lever that
         // promotes a stranger into the home's trust list.
         reputation.spoke(nick);
         if (homeChannels.has(chanKey(tgt))
@@ -9004,9 +9081,9 @@ function handleLine(line) {
         // The prompt does NOT reveal the room, so a reference reads as
         // remembered content, not "I heard you in room X".
         try { rememberLine(nick, msg, { room: tgt }); } catch (e) { /* never break the chat path */ }
-        if (ignored.has(nick.toLowerCase())) return;          // !!ignore
+        if (ignored.has(nick.toLowerCase())) return;          // ,ignore
 
-        // Owner-set 2026-10-07: !!join'd rooms are watchers, not speakers.
+        // Owner-set 2026-10-07: ,join'd rooms are watchers, not speakers.
         // The bot sits there to track membership + capture memory + run OWNER
         // commands, but it does NOT auto-speak (no AI reply, no fun, no mod,
         // no feud mediation, no answerWhoIs). The original IRC_CHANNEL rooms
@@ -9019,7 +9096,7 @@ function handleLine(line) {
         // Before the command check (an attack is not a command) and before the
         // moderation ladder, because the ROOM's answer should land first — the
         // point is that a regular is defended in public, not processed quietly.
-        // Home rooms only: in a !!join'd room the bot is a silent observer, and
+        // Home rooms only: in a ,join'd room the bot is a silent observer, and
         // speaking there is a banning offence on this network, not a defence.
         // Severity decides the consequence, so "shut up" is answered and a
         // threat is answered and removed; see clapback.js.
@@ -9054,24 +9131,24 @@ function handleLine(line) {
             } catch (e) { log('MOD', `clapback: ${e.message}`); }
         }
 
-        if (msg.startsWith('!!')) {
+        if (isCommand(msg)) {
             // In home: anyone can type a command (per-command admin gate inside).
-            // In a !!join'd room: only the OWNER's commands run; everyone else
+            // In a ,join'd room: only the OWNER's commands run; everyone else
             // is ignored. Keeps a non-home room from being used as a lever to
             // make the bot speak.
             if (isSpeakerHere || isOwner(nick)) handleCommand(tgt, nick, msg);
             return;
         }
 
-        // Everything below is autonomous speech / moderation. In a !!join'd
+        // Everything below is autonomous speech / moderation. In a ,join'd
         // room the bot is a silent observer by default, so we return here —
-        // EXCEPT when the owner has turned !!AI on for that specific guest
+        // EXCEPT when the owner has turned ,AI on for that specific guest
         // room. Then addressing the bot by name still gets an AI reply, but
         // moderation and other autonomous paths remain OFF (handled by each
         // path's own isSpeakerHere check below).
         if (isSpeakerHere) host.onLine(tgt, nick, msg);
         if (!isSpeakerHere) {
-            // A room the owner switched moderation on for (!!mod on #room).
+            // A room the owner switched moderation on for (,mod on #room).
             if (!moderationOff(tgt)) {
                 try {
                     if (scriptedModeration(tgt, nick, msg)) return;

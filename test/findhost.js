@@ -1,9 +1,9 @@
-// !!find uses nicksOnHost as its index. The owner caught this live
-// 2026-10-07: `!!find lu5.qq5.149.45.IP` returned "nobody on that host"
+// ,find uses nicksOnHost as its index. The owner caught this live
+// 2026-10-07: `,find lu5.qq5.149.45.IP` returned "nobody on that host"
 // even though the bot had seen jiya18f speak 11 min earlier.
 //
 // Root cause: rememberHost stored the host as-is (with HybridIRC's ".IP"
-// uppercase suffix), while !!find lower-cased the query before comparing.
+// uppercase suffix), while ,find lower-cased the query before comparing.
 // The fix: lower-case at STORAGE so both ends match regardless of what
 // case the server emitted.
 //
@@ -42,10 +42,10 @@ const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FA
 // The exact userhost format HybridIRC emitted for jiya18f (uppercase IP).
 api.rememberHost('jiya18f', 'webchat@lu5.qq5.149.45.IP');
 
-// All of these are the SAME host; !!find lowercases its argument, so a
+// All of these are the SAME host; ,find lowercases its argument, so a
 // lowercase query must match a storage emitted in any case.
 const queries = [
-    'lu5.qq5.149.45.ip',             // what !!find built from any input
+    'lu5.qq5.149.45.ip',             // what ,find built from any input
     'lu5.qq5.149.45.IP',             // what the user typed verbatim
     'LU5.QQ5.149.45.IP',             // all-upper, just in case
 ];
@@ -57,18 +57,18 @@ for (const raw of queries) {
             for (const n of nicks) hits.push(n);
         }
     }
-    c(`!!find "${raw}" finds jiya18f`, hits.includes('jiya18f'),
+    c(`,find "${raw}" finds jiya18f`, hits.includes('jiya18f'),
       `nicksOnHost=${JSON.stringify([...api.nicksOnHost])}`);
 }
 
-// Full-mask input: !!find jiya18f!webchat@lu5.qq5.149.45.IP
+// Full-mask input: ,find jiya18f!webchat@lu5.qq5.149.45.IP
 {
     const q = 'jiya18f!webchat@lu5.qq5.149.45.IP'.split('@').pop().toLowerCase().trim();
     let hit = false;
     for (const [host, nicks] of api.nicksOnHost) {
         if (host === q) { for (const n of nicks) if (n === 'jiya18f') hit = true; }
     }
-    c('full-mask !!find also works (split("@").pop())', hit);
+    c('full-mask ,find also works (split("@").pop())', hit);
 }
 
 // A different host must NOT match.

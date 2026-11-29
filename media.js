@@ -2,8 +2,8 @@
 // Pictures and voice for the room (owner, 2026-11-29: images and voices, not
 // the Pollinations kind that "wasnt coming in right").
 //
-//   !!img <description>  → Cloudflare Workers AI (FLUX.1 schnell), free daily allowance
-//   !!voice <text>       → Groq's Orpheus voice (English), on the existing Groq key
+//   ,img <description>  → Cloudflare Workers AI (FLUX.1 schnell), free daily allowance
+//   ,voice <text>       → Groq's Orpheus voice (English), on the existing Groq key
 //
 // IRC cannot show a picture or play a sound, so the file is uploaded to
 // Litterbox (catbox.moe's temporary host — links expire after 72 hours, no
@@ -46,7 +46,7 @@ class Limiter {
 }
 
 // Several temporary hosts, tried in order: a host that refuses GitHub's
-// servers must not take the feature down (the first live !!img failed in a
+// servers must not take the feature down (the first live ,img failed in a
 // second, before a picture could even have been drawn).
 const HOSTS = [
     {
@@ -97,7 +97,7 @@ async function upload(buf, filename, f = fetch) {
     throw new Error(`every upload host refused — ${errs.join('; ')}`);
 }
 
-/** !!aicheck: is the Cloudflare token valid, and does Groq's voice model answer? Never prints a key. */
+/** ,aicheck: is the Cloudflare token valid, and does Groq's voice model answer? Never prints a key. */
 async function probe(f = fetch) {
     const out = [];
     const token = process.env.CLOUDFLARE_API_TOKEN;

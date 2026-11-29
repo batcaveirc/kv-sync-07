@@ -103,11 +103,11 @@ class FindIt {
         say(`\x02The ship (${ROOMS.length} compartments):\x03 ${ROOMS.join(' · ')} `
             + `— plus a ghost room for the dead. Rooms are invite-only, so you only see `
             + `the one you are in.`);
-        say('\x02Everyone:\x02 !!join (lobby) · !!go <room> move · !!fix work a task · '
-            + '!!tasks yours · !!players who is alive · !!report a body · !!meeting call everyone · '
-            + '!!vote <nick|skip>');
-        say('\x02Alien only:\x02 !!kill <nick> — only when you are ALONE with them · '
-            + '!!break <room> — sabotage it; Reactor and Oxygen start a countdown.');
+        say('\x02Everyone:\x02 ,join (lobby) · ,go <room> move · ,fix work a task · '
+            + ',tasks yours · ,players who is alive · ,report a body · ,meeting call everyone · '
+            + ',vote <nick|skip>');
+        say('\x02Alien only:\x02 ,kill <nick> — only when you are ALONE with them · '
+            + ',break <room> — sabotage it; Reactor and Oxygen start a countdown.');
         say('\x02Winning:\x02 crew win by finishing every task or ejecting the alien. '
             + 'The alien wins by equalling the crew, or by a sabotage running out.');
         say('\x02Rule we cannot enforce:\x02 no private messages during a round — the bot '
@@ -116,7 +116,7 @@ class FindIt {
 
     // ── lobby ────────────────────────────────────────────────────────────
     open(nick, chan) {
-        if (this.active) { this.say('A game is already running. !!endgame to stop it.'); return; }
+        if (this.active) { this.say('A game is already running. ,endgame to stop it.'); return; }
         const since = Date.now() - this.lastGameEnded;
         if (this.lastGameEnded && since < GAME_COOLDOWN) {
             this.bot.say(chan, `The ship is still being cleaned — try again in `
@@ -148,12 +148,12 @@ class FindIt {
         }
 
         this.say(`\x0304🚀 FINDIT\x03 — the ship \x02${this.id}\x02 is boarding. `
-            + `Type \x02!!join\x02 to come aboard (${LOBBY_SECS}s). `
+            + `Type \x02,join\x02 to come aboard (${LOBBY_SECS}s). `
             + `${MIN_PLAYERS}-${MAX_PLAYERS} crew. One of you will not be crew.`);
-        this.say(`\x02Compartments:\x02 ${ROOMS.join(' · ')} — move with \x02!!go <room>\x02. `
+        this.say(`\x02Compartments:\x02 ${ROOMS.join(' · ')} — move with \x02,go <room>\x02. `
             + 'They are invite-only, so you will only ever see the room you are in.');
         this.say('House rule: \x02no private messages until the round ends\x02 — '
-            + 'the bot cannot see them. \x02!!findit help\x02 for the full rules.');
+            + 'the bot cannot see them. \x02,findit help\x02 for the full rules.');
         this.later(() => { if (this.phase === 'lobby') this.start(nick); }, LOBBY_SECS * 1000);
     }
 
@@ -198,7 +198,7 @@ class FindIt {
             pick(candidates).alien = true;
         }
 
-        // Tasks. The alien gets a list of the same shape so !!tasks looks normal.
+        // Tasks. The alien gets a list of the same shape so ,tasks looks normal.
         const work = ROOMS.filter((r) => r !== 'Cafeteria');
         for (const p of all) {
             const shuffled = [...work].sort(() => Math.random() - 0.5);
@@ -209,8 +209,8 @@ class FindIt {
         this.say(`\x0304The airlock seals.\x03 ${all.length} aboard, `
             + `\x02${alienCount}\x02 of you are not crew. Check your private notice. `
             + `No kills for the first ${GRACE_SECS}s. `
-            + 'Move \x02!!go <room>\x02 · work \x02!!fix\x02 · \x02!!report\x02 a body · '
-            + '\x02!!meeting\x02 to call everyone back.');
+            + 'Move \x02,go <room>\x02 · work \x02,fix\x02 · \x02,report\x02 a body · '
+            + '\x02,meeting\x02 to call everyone back.');
         this.say(`\x02Compartments:\x02 ${ROOMS.join(' · ')}`);
         this.updateBoard();
 
@@ -219,12 +219,12 @@ class FindIt {
             if (p.alien) {
                 const mates = this.aliens().filter((x) => x.nick !== p.nick).map((x) => x.nick);
                 this.tell(p.nick, `\x0304You are the ALIEN.\x03 Cover tasks: ${list} `
-                    + '(!!fix looks real but never counts). \x02!!kill <nick>\x02 only when ALONE '
-                    + `with them · \x02!!break <room>\x02 to sabotage.`
+                    + '(,fix looks real but never counts). \x02,kill <nick>\x02 only when ALONE '
+                    + `with them · \x02,break <room>\x02 to sabotage.`
                     + (mates.length ? ` Fellow alien: ${mates.join(', ')}` : ''));
             } else {
                 this.tell(p.nick, `\x0303You are CREW.\x03 Tasks: ${list}. `
-                    + '\x02!!go <room>\x02 to move, \x02!!fix\x02 to work.');
+                    + '\x02,go <room>\x02 to move, \x02,fix\x02 to work.');
             }
             this.invite(p.nick, 'cafeteria');
         }
@@ -244,7 +244,7 @@ class FindIt {
         if (!p || !p.alive || this.phase !== 'running') return;
         const key = (arg || '').toLowerCase();
         if (!ROOMS.some((r) => r.toLowerCase() === key)) {
-            this.tell(nick, `Compartments: ${ROOMS.join(' · ')} — \x02!!go <room>\x02`);
+            this.tell(nick, `Compartments: ${ROOMS.join(' · ')} — \x02,go <room>\x02`);
             return;
         }
         if (p.room === key) { this.tell(nick, 'You are already there.'); return; }
@@ -269,10 +269,10 @@ class FindIt {
         const found = this.bodies.get(roomKey) || [];
         if (found.length) {
             this.tell(nick, `\x0304You find ${found.join(' and ')} dead here.\x03 `
-                + '\x02!!report\x02 to call it in — or say nothing.');
+                + '\x02,report\x02 to call it in — or say nothing.');
         }
         if (this.broken && this.broken.room === roomKey) {
-            this.tell(nick, `This compartment is \x0304BROKEN\x03 — type \x02!!fix\x02 to repair it.`);
+            this.tell(nick, `This compartment is \x0304BROKEN\x03 — type \x02,fix\x02 to repair it.`);
         }
     }
 
@@ -324,11 +324,11 @@ class FindIt {
 
         if (!arg) {
             task.code = code();
-            this.tell(nick, `Enter the panel code: \x02!!fix ${task.code}\x02`);
+            this.tell(nick, `Enter the panel code: \x02,fix ${task.code}\x02`);
             return;
         }
         if (!task.code || arg.toUpperCase() !== task.code) {
-            this.tell(nick, 'Wrong code. \x02!!fix\x02 to try again.');
+            this.tell(nick, 'Wrong code. \x02,fix\x02 to try again.');
             return;
         }
         task.done = true;
@@ -434,8 +434,8 @@ class FindIt {
         this.broken = { room: key, critical, at: Date.now() };
 
         // Marked in state and in the topic — NOT +m, which would silence the very
-        // people who have to type !!fix in there.
-        this.bot.send(`TOPIC ${this.chan(this.roomName(key))} :⚠ BROKEN — someone type !!fix`);
+        // people who have to type ,fix in there.
+        this.bot.send(`TOPIC ${this.chan(this.roomName(key))} :⚠ BROKEN — someone type ,fix`);
         this.say(`\x0304⚠ ${this.roomName(key)} has been sabotaged!\x03 `
             + (critical
                 ? `Repair it within ${CRITICAL_SECS}s or the ship is lost.`
@@ -490,7 +490,7 @@ class FindIt {
 
         this.later(() => {
             if (this.phase !== 'voting') return;
-            this.say(`\x0304Voting is open\x03 for ${VOTE_SECS}s — \x02!!vote <nick>\x02 or \x02!!vote skip\x02. `
+            this.say(`\x0304Voting is open\x03 for ${VOTE_SECS}s — \x02,vote <nick>\x02 or \x02,vote skip\x02. `
                 + 'Votes stay hidden until the count.');
             this.later(() => this.tally(), VOTE_SECS * 1000);
         }, DISCUSS_SECS * 1000);
@@ -682,7 +682,7 @@ class FindIt {
         switch (cmd) {
             case 'join':
                 if (this.phase === 'lobby' && !args.length) { this.join(nick, host); return true; }
-                return false;                       // fall through to the admin !!join #room
+                return false;                       // fall through to the admin ,join #room
             case 'start': this.start(nick); return true;
             case 'go': this.go(nick, args[0]); return true;
             case 'fix': this.fix(nick, chan, args[0]); return true;

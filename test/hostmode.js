@@ -1,4 +1,4 @@
-// !!host: greets, breaks lulls, invites while people talk — and is SILENT
+// ,host: greets, breaks lulls, invites while people talk — and is SILENT
 // while the chat flows, while another of our bots just spoke, and when off.
 const { Host } = require('../host');
 
@@ -123,7 +123,7 @@ function world(opts = {}) {
     w.talk('megha', 'x', 60000); w.talk('pinto', 'y', 30000);
     w.lines.push({ at: w.t - 20000, nick: 'megha', msg: 'z' }, { at: w.t - 10000, nick: 'pinto', msg: 'w' });
     await w.tick();
-    c('a batch goes out on the first tick after !!host on', w.invites.length === 15, `invited ${w.invites.length}`);
+    c('a batch goes out on the first tick after ,host on', w.invites.length === 15, `invited ${w.invites.length}`);
     c('status explains the invite state', /Invites: next batch of 15 in ~\d+m/.test(w.host.status('#batcave')), w.host.status('#batcave'));
     w = world(); w.host.on('#batcave'); w.humans = 30;
     c('and says plainly when the room is too full', /room already has 30 people/.test(w.host.status('#batcave')), w.host.status('#batcave'));

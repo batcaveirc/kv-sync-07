@@ -1,6 +1,6 @@
 // Every command the bot ADVERTISES must answer, in every room it treats as its
 // own. This is the test that would have caught FindIt: the bot announced a
-// round in #batcave-games, and then discarded every !!join typed there because
+// round in #batcave-games, and then discarded every ,join typed there because
 // the room was not in IRC_CHANNEL — so it could talk and could not hear.
 const net=require('net'); const {spawn}=require('child_process');
 let PORT = 0;   /* the OS assigns one on listen — see below */
@@ -56,14 +56,14 @@ const callerFor = (cmd) => (FUN.has(cmd) ? `Tester${++testerN}` : 'Vikram');
   await wait(1000);
   // CHANGED ON PURPOSE 2026-11-29 (owner): "#batcave only" — the bot is silent
   // in every other room, the games room included, until the OWNER runs
-  // !!ai on #room. So: prove it is silent first, then switch it on, then test.
+  // ,ai on #room. So: prove it is silent first, then switch it on, then test.
   const mark = out.length;
-  sock.write(':LiBu!l@h PRIVMSG #batcave-games :!!8ball will it rain\r\n');
+  sock.write(':LiBu!l@h PRIVMSG #batcave-games :,8ball will it rain\r\n');
   await wait(2000);
   const since = out.slice(mark);
   c('the games room is silent until the owner switches it on',
     !since.some(l=>/^PRIVMSG #batcave-games /.test(l)), since.filter(l=>/#batcave-games/.test(l)).join(' | '));
-  sock.write(':Vikram!v@h PRIVMSG #batcave :!!ai on #batcave-games\r\n');
+  sock.write(':Vikram!v@h PRIVMSG #batcave :,ai on #batcave-games\r\n');
   await wait(1500);
 
   console.log('— the games room must be one of ours —');
@@ -71,19 +71,19 @@ const callerFor = (cmd) => (FUN.has(cmd) ? `Tester${++testerN}` : 'Vikram');
     out.filter(l=>/^JOIN/.test(l)).join(' | ')||'(never joined)');
 
   out.length=0;
-  say('#batcave','Vikram','!!help'); await wait(1200);
-  say('#batcave','Vikram','!!help fun'); await wait(1200);
-  say('#batcave','Vikram','!!help mods'); await wait(1500);
+  say('#batcave','Vikram',',help'); await wait(1200);
+  say('#batcave','Vikram',',help fun'); await wait(1200);
+  say('#batcave','Vikram',',help mods'); await wait(1500);
   const toMe = (l) => /^(NOTICE|PRIVMSG) Vikram :/.test(l);
   const helpText = out.filter(toMe).map(plain).join(' ');
-  c('!!help answers the person PRIVATELY, not the room',
+  c(',help answers the person PRIVATELY, not the room',
     out.some(toMe) && !out.some(l=>/^PRIVMSG #batcave :/.test(l)),
     out.filter(l=>/^(PRIVMSG|NOTICE)/.test(l)).map(plain).join(' | ').slice(0,160));
   c('and it says so, so silence is never mistaken for a dead command',
     /privately/i.test(helpText), helpText.slice(0, 120) || '(nothing)');
-  const advertised = [...new Set((helpText.match(/!!([a-z]+)/g)||[]).map(x=>x.slice(2)))]
+  const advertised = [...new Set((helpText.match(/(?:(?<=\\x02)|(?<![\w,])),([a-z0-9]+)/g)||[]).map(x=>x.slice(1)))]
     .filter(x=>!SKIP.has(x));
-  c('!!help answers', helpText.length > 0, '(nothing)');
+  c(',help answers', helpText.length > 0, '(nothing)');
   c('and lists commands', advertised.length >= 10, `found ${advertised.length}`);
   console.log(`    advertises: ${advertised.join(' ')}`);
 
@@ -92,7 +92,7 @@ const callerFor = (cmd) => (FUN.has(cmd) ? `Tester${++testerN}` : 'Vikram');
     const dead = [];
     for (const cmd of advertised) {
       out.length=0;
-      say(room, callerFor(cmd), `!!${cmd}${ARG[cmd] ? ' ' + ARG[cmd] : ''}`);
+      say(room, callerFor(cmd), `,${cmd}${ARG[cmd] ? ' ' + ARG[cmd] : ''}`);
       // 600ms was right when the bot sent five lines a second. It now sends
       // two, deliberately — five got it killed by the server for flooding
       // ("RecvQ exceeded", over and over, in front of the room). A command
@@ -108,26 +108,26 @@ const callerFor = (cmd) => (FUN.has(cmd) ? `Tester${++testerN}` : 'Vikram');
       if (!out.some(l=>/^(NOTICE \S+|PRIVMSG \S+|MODE |TOPIC )/.test(l))) dead.push(cmd);
     }
     c(`all ${advertised.length} answer in ${room}`, dead.length === 0,
-      `SILENT: ${dead.map(d=>'!!'+d).join(' ')}`);
+      `SILENT: ${dead.map(d=>','+d).join(' ')}`);
   }
 
   console.log('\n— FindIt: the bug the owner hit —');
-  out.length=0; say('#batcave','Vikram','!!findit'); await wait(2500);
+  out.length=0; say('#batcave','Vikram',',findit'); await wait(2500);
   c('a round opens', out.some(l=>/FINDIT/.test(plain(l))), out.filter(l=>/PRIVMSG/.test(l)).map(plain).join(' | ')||'(nothing)');
   const hosted = out.filter(l=>/PRIVMSG #batcave-games .*FINDIT/.test(plain(l))).length > 0;
   c('hosted in the games room', hosted, out.filter(l=>/FINDIT/.test(plain(l))).map(plain).join(' | '));
 
-  out.length=0; say('#batcave-games','Vikram','!!join'); await wait(1200);
-  c('!!join in the games room is HEARD',
+  out.length=0; say('#batcave-games','Vikram',',join'); await wait(1200);
+  c(',join in the games room is HEARD',
     out.some(l=>/aboard|joined|crew|Welcome/i.test(plain(l))),
     out.map(plain).filter(Boolean).join(' | ')||'(nothing — the bot cannot hear its own game room)');
 
-  out.length=0; say('#batcave-games','LiBu','!!join'); await wait(1200);
+  out.length=0; say('#batcave-games','LiBu',',join'); await wait(1200);
   c('a second player can join too',
     out.some(l=>/aboard|joined|crew|2\/|Welcome/i.test(plain(l))),
     out.map(plain).filter(Boolean).join(' | ')||'(nothing)');
 
-  out.length=0; say('#batcave-games','Vikram','!!endgame'); await wait(1000);
+  out.length=0; say('#batcave-games','Vikram',',endgame'); await wait(1000);
   c('and the round can be stopped from there', out.some(l=>/stopped/i.test(plain(l))),
     out.map(plain).filter(Boolean).join(' | ')||'(nothing)');
 

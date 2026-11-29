@@ -70,7 +70,7 @@ for (const n of ['ghost_rider','Freedom_Fighter','Camila','Sharp_Shooter','Domin
 
 
 console.log('\n— self-labels: the commonest form in these rooms —');
-// "!!recruit now 3" in a room of 90 answered "0 eligible — 68 not my half".
+// ",recruit now 3" in a room of 90 answered "0 eligible — 68 not my half".
 // The age-and-letter rule demanded a NON-LETTER before the age, so every
 // name-then-age label was invisible: Aanchal36fTWINSdelhi was in that room,
 // says 36f in its own nick, and was counted as somebody else's half.
@@ -112,7 +112,7 @@ console.log('\n— the other half is a real answer, not an empty pool —');
   c('and the halves do not overlap', !a.some((n) => b.includes(n)));
 }
 
-console.log('\n— !!recruit all invites EVERY gender, but still never the unwelcome —');
+console.log('\n— ,recruit all invites EVERY gender, but still never the unwelcome —');
 {
   delete require.cache[require.resolve(path)];
   process.env.RECRUIT_TARGET = 'feminine';   // normal rounds are feminine-only…

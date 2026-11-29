@@ -1,7 +1,7 @@
 // Room topics, and the line between "filling a blank" and "vandalism".
 //
 // The first version of this replaced any topic that did not already mention
-// !!help — which is every topic a person has ever written — while the commit
+// ,help — which is every topic a person has ever written — while the commit
 // message said it left human topics alone. Both halves are asserted here so
 // the claim and the code cannot drift apart again.
 const net = require('net');
@@ -75,13 +75,13 @@ run((sent) => {
     const topics = sent.filter((l) => /^TOPIC /.test(l));
     c('an empty room gets a signpost', topics.some((l) => l.startsWith(`TOPIC ${BLANK}`)),
       topics.join(' | ') || '(no TOPIC sent at all)');
-    c('and it points at the help command', topics.some((l) => l.includes('!!help')),
+    c('and it points at the help command', topics.some((l) => l.includes(',help')),
       topics.join(' | '));
     c('a room that HAS a topic is left alone',
       !topics.some((l) => l.startsWith(`TOPIC ${TAKEN}`)),
       topics.join(' | ') + ' — somebody wrote that, it is not ours to replace');
     c('but the owner is told, with the command to apply it',
-      sent.some((l) => /NOTICE vikram .*TOPIC.*!!topic/i.test(l)),
+      sent.some((l) => /NOTICE vikram .*TOPIC.*,topic/i.test(l)),
       sent.filter((l) => /NOTICE vikram/.test(l)).join(' | ') || '(owner never told)');
     c('and it is written once, not on a loop',
       topics.filter((l) => l.startsWith(`TOPIC ${BLANK}`)).length === 1,
