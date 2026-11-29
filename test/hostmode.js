@@ -17,6 +17,7 @@ function world(opts = {}) {
         canInvite: () => true,
         invite: (n) => { const r = Array.from({ length: n }, (_, i) => ({ target: `p${w.invites.length + i}`, chan: '#src' })); w.invites.push(...r); return r; },
         ai: (p) => { w.aiCalls++; return Promise.resolve(w.aiReply); },
+        present: () => w.present || [],
         aiOk: () => true,
     }, opts);
     w.talk = (nick, msg, ago = 0) => { w.lines.push({ at: w.t - ago, nick, msg }); w.host.onLine('#batcave', nick, msg); };
@@ -95,8 +96,10 @@ function world(opts = {}) {
     w.host.rooms.get('#batcave').lastIce = w.t;
     await w.tick();
     c('but not once the room is full', w.invites.length === 0);
+    // CHANGED ON PURPOSE 2026-11-28 (owner): "its not inviting people and
+    // starting the room with conversations" — host fills an EMPTY room first.
     w = world(); w.host.on('#batcave'); w.t += 13 * MIN; await w.tick();
-    c('and not into a silent room', w.invites.length === 0);
+    c('a silent room is invited into too — filling it is the point', w.invites.length === 15, `invited ${w.invites.length}`);
 
 
     console.log('\n— a busy room: back seat —');
@@ -123,6 +126,23 @@ function world(opts = {}) {
     c('status explains the invite state', /Invites: next batch of 15 in ~\d+m/.test(w.host.status('#batcave')), w.host.status('#batcave'));
     w = world(); w.host.on('#batcave'); w.humans = 30;
     c('and says plainly when the room is too full', /room already has 30 people/.test(w.host.status('#batcave')), w.host.status('#batcave'));
+
+
+    console.log('\n— starting the room —');
+    w = world(); w.host.on('#batcave'); w.present = ['megha', 'pinto', 'DarkClaw'];
+    await w.tick();
+    c('a silent room with people in it gets an opener naming two of them',
+      w.said.length === 1 && /megha/.test(w.said[0]) && /pinto/.test(w.said[0]), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave'); w.present = ['megha'];
+    await w.tick();
+    c('but not with only one person to talk to', w.said.length === 0, JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave');
+    w.host.onJoin('#batcave', 'riya'); w.host.onJoin('#batcave', 'sana'); w.host.onJoin('#batcave', 'Luna1');
+    await w.tick();
+    c('new arrivals are welcomed together, by name, never our own bots',
+      w.said.length === 1 && /riya and sana/.test(w.said[0]) && !/Luna1/.test(w.said[0]), JSON.stringify(w.said));
+    w.host.onJoin('#batcave', 'neha'); w.t += 30000; await w.tick();
+    c('and the next welcome waits a couple of minutes', w.said.length === 1, JSON.stringify(w.said));
 
     console.log('\n— load —');
     w = world({ aiPerHour: 2 }); w.host.on('#batcave');

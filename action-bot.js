@@ -1298,6 +1298,8 @@ const host = new Host({
     lines: (c) => recentSaid.get(chanKey(c)) || [],
     isOurs: (n) => String(n).toLowerCase() === String(currentNick).toLowerCase() || isOneOfOurs(n),
     humansIn: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)).length,
+    present: (c) => [...(members.get(chanKey(c)) || [])].filter((n) => !isOneOfOurs(n)
+        && n.toLowerCase() !== String(currentNick).toLowerCase() && !/serv$|^chanbot$|^cloudbot$/i.test(n)),
     // Same recruit rooms and filters as !!recruit, invited INTO the hosted room.
     canInvite: () => recruiter.usableChannels().length > 0,
     invite: (n, c) => recruiter.inviteRound(n, true, c),
@@ -8228,6 +8230,7 @@ function handleLine(line) {
         // gated, memory-aware; stays quiet if we have nothing to say about
         // this person. Only in home channel (gated inside the function).
         try { maybeProactiveJoinCallback(nick, c); } catch (e) { /* never block join flow */ }
+        try { if (ready && nick.toLowerCase() !== String(currentNick).toLowerCase()) host.onJoin(c, nick); } catch (e) { /* never block join flow */ }
 
         // Hop a registered regular up into the closed room, silently. Gated on
         // `ready` so a reconnect's arrivals do not trigger a burst, and tried

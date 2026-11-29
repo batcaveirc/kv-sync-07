@@ -33,6 +33,8 @@ const DEF = Object.freeze({
     iceGap: 10 * MIN,          // between icebreakers in one room
     icePerHour: 4,
     greetWithin: 90 * 1000,    // a hello older than this is stale
+    arrivalWithin: 3 * MIN,    // welcome people who joined this recently
+    openerSilence: 5 * MIN,    // a room with people in it, silent this long, gets an opener
     greetGap: 3 * MIN,
     activeWindow: 15 * MIN,    // recruiting only while people are talking
     inviteGapMin: 6 * MIN,
@@ -58,6 +60,13 @@ const ICEBREAKERS = Object.freeze([
     'so {a}, {b}: if you could only eat one cuisine forever?',
     '{a}, {b} — mountains or beach, and you have to defend it',
     'random one for {a} and {b}: what\'s a small thing that made your day lately?',
+]);
+
+const WELCOMES = Object.freeze([
+    'welcome in {n} 👋 grab a seat, tell us where you\'re from',
+    'hey {n}! glad you made it — how\'s everyone\'s night going?',
+    '{n}, welcome! quick one to break the ice: chai or coffee?',
+    'ayy welcome {n} 🦇 what brings you here tonight?',
 ]);
 
 const GREETINGS = Object.freeze([
@@ -127,8 +136,6 @@ class Host {
         if (!this.d.canInvite(s.chan)) return 'cannot see any recruit room (none set, or banned from all)';
         const humans = this.d.humansIn(s.chan);
         if (humans >= this.o.roomTarget) return `room already has ${humans} people (target ${this.o.roomTarget})`;
-        const talking = new Set(this._humanLines(s.chan, this.o.activeWindow).map((e) => e.nick.toLowerCase())).size;
-        if (talking < 2) return `waiting for 2+ people to talk (${talking} in the last 15m)`;
         const wait = s.lastInvite + s.inviteGap - this._now();
         if (wait > 0) return `next batch of ${this.o.inviteBatch} in ~${Math.ceil(wait / MIN)}m`;
         return `batch of ${this.o.inviteBatch} due on the next tick`;
@@ -203,12 +210,35 @@ class Host {
             return;
         }
         if (s.seated) { s.seated = false; this.d.log('HOST', `${chan}: room slowed down, hosting again`); }
-        const quiet = this._flowing(chan) || this._oursSpokeWithin(chan, this.o.botQuiet);
 
-        // 1. a hello nobody answered
+        // Invitations first, and whatever the room is doing — an INVITE goes to
+        // the person, not the room, so it never interrupts anyone. The owner's
+        // order is "invite people ... starting the room with conversations and
+        // then taking a back seat": fill the room, THEN get it talking. The
+        // first version waited for people to be talking already, so an empty
+        // room stayed empty.
+        this._maybeInvite(s);
+
+        const quiet = this._flowing(chan) || this._oursSpokeWithin(chan, this.o.botQuiet);
+        if (quiet) return;
+
+        // 1. people who just arrived (mostly the ones we invited)
+        s.arrivals = (s.arrivals || []).filter((a) => t - a.at <= this.o.arrivalWithin);
+        if (s.arrivals.length && t - s.lastGreet >= this.o.greetGap) {
+            const names = [...new Set(s.arrivals.map((a) => a.nick))].slice(0, 3);
+            s.arrivals = [];
+            s.lastGreet = t;
+            s.greeted += names.length;
+            const who = names.length === 1 ? names[0]
+                : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+            this.d.say(chan, fill(pick(WELCOMES, () => this._rnd()), { n: who }));
+            return;
+        }
+
+        // 2. a hello nobody answered
         const g = s.greetFor;
         if (g && t - g.at > this.o.greetWithin) s.greetFor = null;
-        if (!quiet && s.greetFor && t - s.lastGreet >= this.o.greetGap) {
+        if (s.greetFor && t - s.lastGreet >= this.o.greetGap) {
             const answered = this._humanLines(chan, t - g.at)
                 .some((e) => e.at > g.at && e.nick.toLowerCase() !== g.nick.toLowerCase());
             s.greetFor = null;
@@ -220,30 +250,47 @@ class Host {
             }
         }
 
-        // 2. a lull after a real conversation
-        if (!quiet) {
-            const recent = this._humanLines(chan, this.o.lullWindow);
-            const last = recent.length ? recent[recent.length - 1].at : 0;
-            const people = [...new Set(recent.map((e) => e.nick))];
-            s.ice = s.ice.filter((x) => t - x < 60 * MIN);
-            if (people.length >= 2 && last && t - last >= this.o.lullAfter
-                && t - s.lastIce >= this.o.iceGap && s.ice.length < this.o.icePerHour) {
-                this._icebreak(s, people.slice(-2), recent);
-                return;
-            }
+        s.ice = s.ice.filter((x) => t - x < 60 * MIN);
+        const iceOk = t - s.lastIce >= this.o.iceGap && s.ice.length < this.o.icePerHour;
+        if (!iceOk) return;
+
+        // 3. a lull after a real conversation: pair two who were just talking
+        const recent = this._humanLines(chan, this.o.lullWindow);
+        const last = recent.length ? recent[recent.length - 1].at : 0;
+        const talkers = [...new Set(recent.map((e) => e.nick))];
+        if (talkers.length >= 2 && last && t - last >= this.o.lullAfter) {
+            this._icebreak(s, talkers.slice(-2), recent);
+            return;
         }
 
-        // 3. invite while people are actually talking
-        const active = new Set(this._humanLines(chan, this.o.activeWindow).map((e) => e.nick.toLowerCase()));
-        if (active.size >= 2 && t - s.lastInvite >= s.inviteGap
-            && this.d.canInvite(chan) && this.d.humansIn(chan) < this.o.roomTarget) {
-            s.lastInvite = t;
-            s.inviteGap = this._gap();
-            const n = this.o.inviteBatch;
-            const sent = this.d.invite(n, chan) || [];
-            s.invited += sent.length;
-            if (sent.length) this.d.log('HOST', `${chan}: invited ${sent.map((r) => r.target).join(', ')}`);
+        // 4. a SILENT room with people in it: start a conversation between two
+        //    of them. This is what turns a room of strangers into a room.
+        const silentFor = last ? t - last : Infinity;
+        const present = (this.d.present ? this.d.present(chan) : []).filter((n) => !this.d.isOurs(n));
+        if (silentFor >= this.o.openerSilence && present.length >= 2) {
+            const shuffled = present.slice().sort(() => this._rnd() - 0.5);
+            this._icebreak(s, shuffled.slice(0, 2), recent);
         }
+    }
+
+    _maybeInvite(s) {
+        const t = this._now();
+        if (t - s.lastInvite < s.inviteGap) return;
+        if (!this.d.canInvite(s.chan) || this.d.humansIn(s.chan) >= this.o.roomTarget) return;
+        s.lastInvite = t;
+        s.inviteGap = this._gap();
+        const sent = this.d.invite(this.o.inviteBatch, s.chan) || [];
+        s.invited += sent.length;
+        this.d.log('HOST', sent.length
+            ? `${s.chan}: invited ${sent.length} — ${sent.map((r) => r.target).join(', ')}`
+            : `${s.chan}: nobody eligible to invite this round`);
+    }
+
+    /** Someone joined a hosted room. */
+    onJoin(chan, nick) {
+        const s = this.rooms.get(this._key(chan));
+        if (!s || !nick || this.d.isOurs(nick)) return;
+        (s.arrivals = s.arrivals || []).push({ nick, at: this._now() });
     }
 
     _aiAllowed() {
@@ -264,7 +311,9 @@ class Host {
         const canned = () => fill(pick(ICEBREAKERS, () => this._rnd()), { a, b });
         if (!this.d.ai || !this._aiAllowed()) { this.d.say(s.chan, canned()); return; }
         const talk = recent.slice(-8).map((e) => `${e.nick}: ${String(e.msg).slice(0, 140)}`).join('\n');
-        const prompt = `The room went quiet. ${a} and ${b} were both here just now. Recent lines:\n${talk}\n\n`
+        const prompt = `${talk ? 'The room went quiet' : 'The room is silent'}. ${a} and ${b} are both here. `
+            + (talk ? `Recent lines:\n${talk}\n\n` : 'Nobody has said anything yet.\n\n')
+            + ``
             + `Say ONE short, casual line that gets ${a} and ${b} talking to EACH OTHER — a light question `
             + 'or a playful observation connecting something either of them said. Name both of them. '
             + 'Under 20 words. No greeting, no explanation.';
