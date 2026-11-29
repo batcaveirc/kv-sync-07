@@ -26,6 +26,16 @@ function fontOfDay(date = new Date()) {
     return FONTS[day % FONTS.length];
 }
 
+// A different font on every line, never the same one twice running (owner,
+// 2026-11-29: "the font style was same all the time"). The daily topic still
+// uses fontOfDay() so it stays one look all day.
+let lastFont = '';
+function nextFont(rnd = Math.random) {
+    const pool = FONTS.filter((f) => f !== lastFont);
+    lastFont = pool[Math.floor(rnd() * pool.length) % pool.length];
+    return lastFont;
+}
+
 const KEEP = /^(https?:\/\/\S+|www\.\S+|#\S+|!!\S*|\$\$?\S*|@\S+)$/i;
 
 /**
@@ -37,7 +47,7 @@ function style(text, o = {}) {
     // A command must reach the other bot exactly as typed.
     if (/^\s*(!!|\$\$?|\.)\S/.test(String(text))) return String(text);
     const names = new Set((o.names || []).map((n) => String(n).toLowerCase()));
-    const font = o.font || fontOfDay();
+    const font = o.font || nextFont(o.rnd || Math.random);
     const rnd = o.rnd || Math.random;
     const color = o.color === null ? null : (o.color || COLORS[Math.floor(rnd() * COLORS.length)]);
     // Split into words and the gaps between them, so punctuation and spacing survive.
@@ -57,4 +67,4 @@ function plain(text) {
     return String(text).replace(/\x03\d{0,2}(,\d{1,2})?|[\x02\x0f\x16\x1d\x1f]/g, '');
 }
 
-module.exports = { style, plain, fontOfDay, FONTS, COLORS };
+module.exports = { style, plain, fontOfDay, nextFont, FONTS, COLORS };

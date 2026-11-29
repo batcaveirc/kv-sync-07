@@ -199,6 +199,9 @@ jobs:
           # The ban list the bot keeps instead of the channel (banlist.js) — a
           # repo VARIABLE, not a secret: private, editable, and readable back.
           BANLIST: ${{ vars.BANLIST }}
+          # !!img (Cloudflare Workers AI, free daily allowance) and !!speak (Groq voice).
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           # Phase 2+3 teamwork cadence. The heartbeat only fires when the bot
           # has told the partner NOTHING for a full window, so a bot that is
           # busy answering people sends none at all.

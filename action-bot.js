@@ -24,6 +24,8 @@ const { Host } = require('./host');
 const { style: styleLine } = require('./style');
 const dailyTopicLib = require('./topic');
 const adultAi = require('./adultai');
+const media = require('./media');
+const mediaLimits = new media.Limiter();
 const { BanList, githubSaver, isPlainMask } = require('./banlist');
 // The ban list kept on GitHub (banlist.js): loaded from the BANLIST variable,
 // saved back through the GitHub API with GH_PAT.
@@ -6056,7 +6058,8 @@ function handleCommand(chan, nick, message) {
             if (!topic) {
                 reply('\x02!!seen <nick>\x02 · \x02!!info\x02 (about you) · \x02!!rules\x02 · \x02!!status\x02 · '
                     + '\x02!!yt <song>\x02 · \x02!!findit\x02 · \x02!!numguess\x02 · \x02!!shoot\x02 (type \x02shoot\x02 to fire) · '
-                    + '\x02!!shootstats\x02. More: \x02!!help fun\x02. I answer you privately, never in the room.');
+                    + '\x02!!shootstats\x02 · \x02!!img <what to draw>\x02 (a picture, posted as a link) · '
+                    + '\x02!!speak <text>\x02 (a voice clip, English). More: \x02!!help fun\x02. I answer you privately, never in the room.');
                 if (isTrusted(nick) || admin) {
                     reply('Being targeted? Say \x02shazam\x02 and whoever is attacking you is removed.');
                 }
@@ -7008,6 +7011,28 @@ function handleCommand(chan, nick, message) {
             break;
         // Trust, edited from the room and kept on the server. `!!whitelist`
         // still works and still only lasts the run; this is the one that sticks.
+        // !!img <description> and !!speak <text> (media.js): a picture from
+        // Cloudflare or a voice clip from Groq, uploaded and posted as a link.
+        case 'img':
+        case 'speak': {
+            const isImg = cmd === 'img';
+            const what = message.replace(/^\s*\S+\s*/, '').trim();
+            if (!what) { reply(isImg ? 'Usage: !!img <what to draw>' : 'Usage: !!speak <text, up to 200 letters>'); break; }
+            const no = media.refuse(what, nsfwRooms.has(chanKey(chan)));
+            if (no) { reply(`Not that one — ${no}`); break; }
+            const limit = owner ? '' : (isImg ? mediaLimits.ok('img', nick, 3, 40) : mediaLimits.ok('speak', nick, 5, 0));
+            if (limit) { reply(limit); break; }
+            reply(isImg ? 'Drawing it — a few seconds…' : 'Recording it…');
+            (isImg ? media.image(what) : media.voice(what)).then((url) => {
+                chatSay(chan, `${nick}: ${isImg ? '🎨' : '🔊'} ${url}`);
+                log('MEDIA', `${nick} ${isImg ? 'img' : 'speak'} → ${url}`);
+            }).catch((e) => {
+                log('MEDIA', `${isImg ? 'img' : 'speak'} failed: ${e.message}`);
+                reply(e.setup ? `Not set up yet — ${e.message}.`
+                    : (isImg ? 'The picture did not come out — try again in a minute.' : 'The voice did not come out — try again in a minute.'));
+            });
+            break;
+        }
         case 'banlist': {
             // !!banlist [find <text>] — mods; import / add / del — owner or admin.
             const sub = (args[0] || '').toLowerCase();
