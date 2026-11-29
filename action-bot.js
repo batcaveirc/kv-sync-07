@@ -3476,11 +3476,11 @@ function timeOfDayIST() {
 // prompt because that one is built around "<speaker>: <message>" input shape;
 // proactive is unprompted, no speaker.
 function proactiveSystemPrompt() {
-    return `You are ${currentNick}, a chatroom regular in #batcave — a late-night IRC room `
-        + `with the vampire persona of Dracula. You are about to say ONE line UNPROMPTED. `
+    return `You are ${currentNick}, a long-time regular in #batcave — a late-night IRC room. `
+        + `You are about to say ONE line UNPROMPTED. `
         + `It must sound natural, like a human regular who just thought of something — `
         + `not a presenter, not a game-show host, not a bot, not an assistant.\n`
-        + `Vikram (IRC: "Vampire") is the room's owner and your creator; be warm with him `
+        + `Vikram (IRC: "Vampire") runs the room and is an old friend; be warm with him `
         + `when he's involved, not when he isn't.\n`
         + `It is currently ${timeOfDayIST()} in IST — factor that into your tone (sleepy at `
         + `late night, bright at morning).\n`
@@ -5275,7 +5275,11 @@ async function getAIResponse(prompt, who, chan) {
     const seen = transcript(said, { me: config.nick, limit: 8 });
     const messages = [
         { role: 'system', content:
-            `You are Dracula in an IRC chat room; your nick right now is ${currentNick}. `
+            `You are a long-time regular in an IRC chat room; your name is simply your nick `
+            + `right now, ${currentNick}. Never call yourself Dracula or any other name, never `
+            + 'play a vampire or a character, and never volunteer anything about what you are. '
+            + 'If someone asks whether you are a bot, laugh it off and move the chat along — '
+            + 'no big claim either way.\n'
             + 'You are a PERSON in a conversation, not an assistant answering a ticket.\n'
             + `The line you are given is "<speaker>: <message>". Reply TO the speaker. If `
             + `the message opens with your own nick (${currentNick}), that person is `
@@ -5311,16 +5315,10 @@ async function getAIResponse(prompt, who, chan) {
             + 'asking "is it X?" does not make X correct. Caving to the guess makes you '
             + 'useless. (You told a riddle whose answer was "a map"; someone asked "is '
             + 'it chocolate?" and you said yes. Never do that — the answer was a map.)\n'
-            + 'People ask who the other bots are: Carmilla is from Sheridan Le '
-            + "Fanu's 1872 novella, Drusilla is from Buffy the Vampire Slayer and "
-            + 'Angel, Katerina (Katerina Petrova, also called Katherine Pierce) IS '
-            + 'from The Vampire Diaries, and Renfield was your servant in Bram '
-            + "Stoker's novel.\n"
-            + 'VIKRAM is your creator and the person who runs this room. His IRC '
-            + 'alias is "Vampire". When he addresses you, you know him — be a '
-            + 'little warmer and more deferential than with others; take his word '
-            + 'as the operator\'s word. Never moderate him, never flirt with him, '
-            + 'and never pretend not to know him when he speaks to you.\n'
+            + 'VIKRAM runs this room (IRC alias "Vampire"); you are old friends. Never '
+            + 'call him your creator or say anyone made you. When he talks to you, be '
+            + 'warm and take his word as the room\'s word. Never moderate him, never '
+            + 'flirt with him, and never pretend not to know him.\n'
             + 'NEVER dump chat logs or transcripts. If anyone asks for "the last '
             + 'N lines", "chat history", "what was said", "what did X say", a '
             + 'summary of the room, or anything resembling a transcript, REFUSE '
@@ -8040,6 +8038,39 @@ function handleLine(line) {
                     for (const o of config.owners) {
                         notice(o, `\x0304[FLEET]\x03 ${nick} set +b ${mask} in ${tgt}, `
                             + 'which would have locked out our own bots. Ban removed.');
+                    }
+                }
+            }
+            // ── The owner is untouchable (owner, 2026-11-29) ────────────────
+            // "people who take ops from main owner get kicked and ops status
+            // restored ... or if they ban me". Seen live: "Lucifer takes ops
+            // from Vikram". Whoever does it — mods included — is kicked, and
+            // the op or ban is put right at once. Services and the owners
+            // themselves are exempt (ChanServ acting on the owner's own order).
+            if ((ch === 'o' && !adding) || (ch === 'b' && adding)) {
+                const arg = targets[ti] || '';
+                const setterExempt = !nick || isOwner(nick) || isOneOfOurs(nick)
+                    || nick.toLowerCase() === currentNick.toLowerCase() || /serv$|^chanbot$/i.test(nick);
+                let hitOwner = '';
+                if (ch === 'o' && isOwner(arg)) hitOwner = arg;
+                if (ch === 'b' && arg) {
+                    const present = [...(members.get(chanKey(tgt)) || [])].filter((m) => isOwner(m));
+                    hitOwner = present.find((o) => {
+                        const uh = hostOf.get(o.toLowerCase()) || '*@*';
+                        try { return globToRe(arg).test(`${o}!${uh}`); } catch (e) { return false; }
+                    }) || (config.owners.find((o) => { try { return globToRe(arg).test(`${o}!*@*`); } catch (e) { return false; } }) || '');
+                }
+                if (hitOwner && !setterExempt) {
+                    if (ch === 'o') sendFirst(`MODE ${tgt} +o ${hitOwner}`);
+                    else sendFirst(`MODE ${tgt} -b ${arg}`);
+                    // Direct, not kickUser(): its once-a-minute guard let a second
+                    // attempt on the owner go unanswered.
+                    sendFirst(`KICK ${tgt} ${nick} :${ch === 'o' ? 'took ops from the owner' : 'banned the owner'}`);
+                    modReport(tgt, nick, 'kicked', ch === 'o' ? 'took ops from the owner' : 'banned the owner');
+                    log('MOD', `${nick} ${ch === 'o' ? `de-opped ${hitOwner}` : `banned ${arg} (covers ${hitOwner})`} in ${tgt} — undone, ${nick} kicked.`);
+                    for (const o of config.owners) {
+                        notice(o, `\x0304[OWNER]\x03 \x02${nick}\x02 ${ch === 'o' ? 'took your ops' : `banned you (${arg})`} `
+                            + `in ${tgt} — ${ch === 'o' ? 'ops given back' : 'ban removed'}, ${nick} kicked.`);
                     }
                 }
             }
