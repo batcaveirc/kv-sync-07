@@ -117,4 +117,67 @@ async function probeEach(deps = {}) {
     return out;
 }
 
-module.exports = { adultChat, configured, probeEach, PROVIDERS, _bench: bench };
+// ── The same keys for ORDINARY chat (owner, 2026-11-29: "make sure it can be
+// used even if its other things") ─────────────────────────────────────────────
+// OpenRouter on its free models joins the ordinary rotation; Venice spends
+// paid balance, so it is only the very last resort. Each throws an error with
+// .status like the other providers, so groqChat benches them the same way.
+async function _ordinary(name, model, body, f = fetch) {
+    const p = PROVIDERS.find((x) => x.name === name);
+    const res = await f(p.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.key()}`, ...(p.headers || {}) },
+        body: JSON.stringify({ model, messages: body.messages, temperature: body.temperature ?? 0.9,
+            max_tokens: Math.max(body.max_tokens || 0, 300), ...(p.extra || {}) }),
+    });
+    if (!res.ok) { const e = new Error(`${name} HTTP ${res.status}`); e.status = res.status; throw e; }
+    return res.json();
+}
+const openrouterChat = (body, f) => _ordinary('openrouter', process.env.OPENROUTER_CHAT_MODEL || 'openrouter/free', body, f);
+const veniceChat = (body, f) => _ordinary('venice', process.env.VENICE_CHAT_MODEL || 'qwen-3-8-flash', body, f);
+
+const money = (v) => `USD ${Number(v).toFixed(2)}`;
+
+/** What each account has left, read from the services themselves. Never prints a key. */
+async function limits(deps = {}) {
+    const f = deps.fetch || fetch;
+    const out = [];
+    const get = async (url, key) => {
+        const r = await f(url, { headers: { Authorization: `Bearer ${key}` } });
+        return r.ok ? r.json() : { _status: r.status };
+    };
+    const or = process.env.OPENROUTER_API_KEY;
+    if (or) {
+        try {
+            const j = await get('https://openrouter.ai/api/v1/key', or);
+            const d = j.data || {};
+            const free = d.free_model_daily_requests;
+            out.push('OpenRouter: ' + (j._status ? `HTTP ${j._status}`
+                : (free ? `free models ${free.remaining ?? '?'}/${free.limit ?? '?'} left today (UTC)` : 'free-model counter n/a')
+                  + (d.limit_remaining != null ? `, credit left ${money(d.limit_remaining)}` : '')
+                  + (d.usage != null ? `, spent ${money(d.usage)}` : '')));
+        } catch (e) { out.push(`OpenRouter: ${e.message}`); }
+    }
+    const ve = process.env.VENICE_API_KEY;
+    if (ve) {
+        try {
+            const j = await get('https://api.venice.ai/api/v1/api_keys/rate_limits', ve);
+            const bal = j.data?.balances || {};
+            out.push('Venice: ' + (j._status ? `HTTP ${j._status}`
+                : Object.keys(bal).length ? Object.entries(bal).map(([k, v]) => `${k} ${Number(v).toFixed(2)}`).join(', ')
+                    : 'balance not shown for this key'));
+        } catch (e) { out.push(`Venice: ${e.message}`); }
+    }
+    const po = process.env.POLLINATIONS_API_KEY;
+    if (po) {
+        try {
+            const j = await get('https://gen.pollinations.ai/account/balance', po);
+            const v = j.balance ?? j.data?.balance ?? j.pollen;
+            out.push('Pollinations: ' + (j._status ? `HTTP ${j._status}${j._status === 403 ? ' (key lacks balance permission)' : ''}`
+                : v != null ? `${Number(v).toFixed(2)} pollen left` : JSON.stringify(j).slice(0, 60)));
+        } catch (e) { out.push(`Pollinations: ${e.message}`); }
+    }
+    return out;
+}
+
+module.exports = { adultChat, configured, probeEach, limits, openrouterChat, veniceChat, PROVIDERS, _bench: bench };

@@ -4714,6 +4714,9 @@ async function groqChat(body) {
     if (config.groqKey || config.groqKey2) pool.push({ name: 'groq', run: _groqCall });
     if (config.geminiKey)                  pool.push({ name: 'gemini', run: _geminiCall });
     if (config.pollinationsKey)            pool.push({ name: 'pollinations', run: _pollinationsCall });
+    // OpenRouter's free models share the rotation (50/day, 1000/day once 10
+    // credits have ever been bought; resets 00:00 UTC).
+    if (process.env.OPENROUTER_API_KEY)     pool.push({ name: 'openrouter', run: (b) => adultAi.openrouterChat(b) });
     // Random order across the HEALTHY providers, so quota is still spread.
     for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -4722,8 +4725,10 @@ async function groqChat(body) {
     const now = Date.now();
     const healthy = pool.filter((p) => (providerBench.get(p.name) || 0) <= now);
     const benched = pool.filter((p) => (providerBench.get(p.name) || 0) > now);
-    // Benched providers are a last resort, not a first try.
+    // Benched providers are a last resort, not a first try. Venice spends paid
+    // balance, so it comes after everything else, even the benched ones.
     const order = healthy.concat(benched);
+    if (process.env.VENICE_API_KEY) order.push({ name: 'venice', run: (b) => adultAi.veniceChat(b) });
     let lastErr = null;
     const tried = [];
     for (const p of order) {
@@ -6670,6 +6675,8 @@ function handleCommand(chan, nick, message) {
                     .map(([n, u]) => `${n} ${Math.ceil((u - nowB) / 60000)}m`);
                 reply(`AI providers — ${out.join(' · ')}`
                     + (benched.length ? ` · benched: ${benched.join(', ')}` : ''));
+                // What each account has left, from the services themselves.
+                try { const l = await adultAi.limits(); if (l.length) reply(`Limits — ${l.join(' · ')}`); } catch (e) { /* best-effort */ }
             })();
             break;
         }

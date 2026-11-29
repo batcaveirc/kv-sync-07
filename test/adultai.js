@@ -40,6 +40,19 @@ const fail = (s) => ({ ok: false, status: s, json: async () => ({}) });
 
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'action-bot.js'), 'utf8');
     c('only adult rooms are routed there', /if \(nsfwRooms\.has\(chanKey\(chan \|\| ''\)\)\) \{\s*try \{ return await adultAi\.adultChat/.test(src));
+
+    console.log('\n— the same keys in ordinary chat —');
+    env('v', 'o', 'p'); calls.length = 0;
+    await A.openrouterChat({ messages: [] }, fetcher(() => reply('hi')));
+    c('ordinary chat uses OpenRouter\'s FREE router, not the paid uncensored model', calls[0].body.model === 'openrouter/free');
+    calls.length = 0;
+    await A.veniceChat({ messages: [] }, fetcher(() => reply('hi')));
+    c('Venice ordinary chat uses a cheap normal model', calls[0].body.model === 'qwen-3-8-flash');
+    try { await A.openrouterChat({ messages: [] }, fetcher(() => fail(429))); c('429 throws', false); }
+    catch (e) { c('a failure carries its status so the pool can bench it', e.status === 429); }
+    c('OpenRouter joins the ordinary rotation', /pool\.push\(\{ name: 'openrouter', run: \(b\) => adultAi\.openrouterChat\(b\) \}\)/.test(src));
+    c('Venice comes after everything else, even benched providers',
+      /const order = healthy\.concat\(benched\);\s*if \(process\.env\.VENICE_API_KEY\) order\.push/.test(src));
     console.log(f ? `\n${f} FAILED` : '\nALL PASS');
     process.exit(f ? 1 : 0);
 })();
