@@ -25,6 +25,8 @@ const { style: styleLine } = require('./style');
 const dailyTopicLib = require('./topic');
 const adultAi = require('./adultai');
 const media = require('./media');
+const { Away, note: awayNote } = require('./away');
+const away = new Away();
 const mediaLimits = new media.Limiter();
 const { BanList, githubSaver, isPlainMask } = require('./banlist');
 // The ban list kept on GitHub (banlist.js): loaded from the BANLIST variable,
@@ -5362,7 +5364,7 @@ function factsForPrompt(prompt, chan, asker) {
 }
 
 // --- Witty AI reply (for mentions when sentient mode is off) ---
-async function getAIResponse(prompt, who, chan) {
+async function getAIResponse(prompt, who, chan, opts = {}) {
     if (!config.groqKey && !config.geminiKey && !config.pollinationsKey) return null;
     // Feature #25: per-room AI toggle. Silence in disabled rooms before any
     // budget is spent, so the toggle feels instant. Home rooms default on;
@@ -5373,7 +5375,9 @@ async function getAIResponse(prompt, who, chan) {
     if (asksForLong(prompt)) {
         return WITTY_DECLINES[Math.floor(Math.random() * WITTY_DECLINES.length)];
     }
-    if (who && !isOwner(who)) {
+    // A reply the bot chose to make (owner-away free will) is not the person's
+    // request, so it does not spend their quota.
+    if (who && !isOwner(who) && !opts.free) {
         const q = aiQuota.check(who);
         if (q === 'joke') {
             log('AI', `${who} hit the per-person AI limit — redirected.`);
@@ -5518,6 +5522,7 @@ async function getAIResponse(prompt, who, chan) {
     const mine = [config.nick, currentNick].filter(Boolean).map(escRe).join('|');
     const askText = (mine ? prompt.replace(new RegExp(`^\\s*(?:${mine})\\s*[:,]?\\s*`, 'i'), '') : prompt).trim()
         || prompt;
+    if (opts.note) messages.push({ role: 'system', content: opts.note });
     messages.push({ role: 'user', content: `${who}: ${askText}` });
     try {
         const body = {
@@ -6103,6 +6108,8 @@ function handleCommand(chan, nick, message) {
                 reply('\x02Lists & keys\x02: \x02!!banlist import\x02 moves the channel\'s bans to GitHub and clears '
                     + 'them from the channel · \x02!!aicheck\x02 tests every AI key and shows what each has left today. '
                     + 'If someone takes your ops or bans you, I give it back and kick them.');
+                reply('\x02While you are away\x02 (no Vikram/Vampire in #batcave): I answer anyone who mentions you '
+                    + 'and join conversations on my own now and then. The moment you are back, I go quiet again.');
                 break;
             }
             if (topic === 'mods' && !admin) {
@@ -9159,6 +9166,29 @@ function handleLine(line) {
                 });
             }
             return;
+        }
+        // Owner away (away.js): answer mentions of the owner, and join in on
+        // our own now and then — only in the main room, only while no owner
+        // nick is present.
+        if (chanKey(tgt) === chanKey(config.channels[0] || '#batcave') && !isOwner(nick) && !isOneOfOurs(nick)) {
+            const present = [...(members.get(chanKey(tgt)) || [])];
+            const lines = recentSaid.get(chanKey(tgt)) || [];
+            const ours = [...lines].reverse().find((e) => e && e.at && (isMe(e.nick) || isOneOfOurs(e.nick)));
+            const mode = away.decide({
+                ownerHere: Away.ownerHere(present, config.owners),
+                mentionsOwner: Away.mentionsOwner(msg, config.owners),
+                aimedElsewhere: Away.aimedElsewhere(msg, present, currentNick),
+                oursSpokeAgoMs: ours ? Date.now() - ours.at : null,
+            });
+            if (mode) {
+                getAIResponse(msg, nick, tgt, { free: true, note: awayNote(mode, 'Vikram') }).then((r) => {
+                    if (!r) return;
+                    log('AWAY', `${mode} reply to ${nick}`);
+                    setTimeout(() => chatSay(tgt, mode === 'mention' ? `${nick}: ${r}` : r),
+                               typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
+                }).catch(() => {});
+                return;
+            }
         }
         fun.ambient(tgt, nick, msg);          // rare unprompted quip on greetings
     }
