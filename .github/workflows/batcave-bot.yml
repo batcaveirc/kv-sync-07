@@ -196,6 +196,9 @@ jobs:
           # backstop keeps working). GITHUB_TOKEN cannot trigger new runs.
           # GITHUB_REPOSITORY is already set automatically by Actions.
           GH_PAT: ${{ secrets.GH_PAT }}
+          # The ban list the bot keeps instead of the channel (banlist.js) — a
+          # repo VARIABLE, not a secret: private, editable, and readable back.
+          BANLIST: ${{ vars.BANLIST }}
           # Phase 2+3 teamwork cadence. The heartbeat only fires when the bot
           # has told the partner NOTHING for a full window, so a bot that is
           # busy answering people sends none at all.

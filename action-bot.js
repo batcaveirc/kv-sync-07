@@ -24,6 +24,15 @@ const { Host } = require('./host');
 const { style: styleLine } = require('./style');
 const dailyTopicLib = require('./topic');
 const adultAi = require('./adultai');
+const { BanList, githubSaver, isPlainMask } = require('./banlist');
+// The ban list kept on GitHub (banlist.js): loaded from the BANLIST variable,
+// saved back through the GitHub API with GH_PAT.
+const banList = new BanList({
+    load: () => process.env.BANLIST || '',
+    save: githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07' }),
+    log: (t, m) => console.log(`[${t}] ${m}`),
+});
+console.log(`[BANLIST] ${banList.size} entr${banList.size === 1 ? 'y' : 'ies'} loaded from GitHub.`);
 {
     const on = adultAi.configured();
     console.log(on.length
@@ -1316,6 +1325,40 @@ const recruiter = new Recruiter(bot, {
     // recruiter was treating them as four separate people to invite.
     altsOf: (n) => altsOf(n),
 });
+let banImport = null;                // {chan, by, masks[], at} while a !!banlist import runs
+let banSaveGriped = false;
+setInterval(() => {
+    banList.flush().then((r) => {
+        if (r.ok) { banSaveGriped = false; return; }
+        if (!banSaveGriped) {
+            banSaveGriped = true;
+            log('BANLIST', `could not save: ${r.why}`);
+            for (const o of config.owners) notice(o, `\x0304[BANLIST]\x03 could not save to GitHub: ${r.why}`);
+        }
+    });
+}, 60000).unref?.();
+
+// Kick on arrival. A repeat rejoiner (3 in 10 min) gets a 30-minute channel ban,
+// lifted again afterwards, so the channel's own list never fills back up.
+const banKicks = new Map();          // nick(lower) -> [timestamps]
+function enforceBanList(chan, nick) {
+    if (isOwner(nick) || isAdmin(nick) || isTrusted(nick) || isOneOfOurs(nick) || isMe(nick)) return false;
+    const hit = banList.matches(nick, hostOf.get(nick.toLowerCase()));
+    if (!hit) return false;
+    const k = nick.toLowerCase();
+    const t = Date.now();
+    const times = (banKicks.get(k) || []).filter((x) => t - x < 10 * 60000).concat(t);
+    banKicks.set(k, times);
+    if (times.length >= 3) {
+        send(`MODE ${chan} +b ${hit.m}`);
+        setTimeout(() => send(`MODE ${chan} -b ${hit.m}`), 30 * 60000).unref?.();
+        log('BANLIST', `${nick} keeps rejoining — ${hit.m} banned in ${chan} for 30m`);
+    }
+    setTimeout(() => sendFirst(`KICK ${chan} ${nick} :on the ban list`), 1200);
+    log('BANLIST', `${nick} matches ${hit.m} — kicked from ${chan}`);
+    return true;
+}
+
 // ── Op watchdog ──────────────────────────────────────────────────────────────
 // In one of our rooms without ops (ChanServ's auto-op lost the race with
 // IDENTIFY, a netsplit, a deop): ask again every 2 minutes until we have them.
@@ -6006,14 +6049,18 @@ function handleCommand(chan, nick, message) {
         // Two lines now. test/helpcoverage.js still requires every command to be
         // reachable from here, so the subtopics carry what the summary drops.
         case 'help': {
+            // Owner, 2026-11-29: "show things to only mods or owner depending on
+            // the things and hide things from normal users". Each person sees only
+            // what they can use; a normal user is never told the other lists exist.
             const topic = (args[0] || '').toLowerCase();
             if (!topic) {
-                reply('\x02!!seen\x02 · \x02!!info\x02 · \x02!!rules\x02 · \x02!!status\x02 · '
-                    + '\x02!!findit\x02 · \x02!!numguess\x02 · \x02!!shoot\x02 (type \x02shoot\x02 to fire) · '
-                    + '\x02!!shootstats\x02. I answer here privately, never in the room.');
-                reply('More: \x02!!help fun\x02 · \x02!!help mods\x02'
-                    + (isTrusted(nick) || admin
-                        ? ' — or say \x02shazam\x02 and I remove whoever is attacking you.' : '.'));
+                reply('\x02!!seen <nick>\x02 · \x02!!info\x02 (about you) · \x02!!rules\x02 · \x02!!status\x02 · '
+                    + '\x02!!yt <song>\x02 · \x02!!findit\x02 · \x02!!numguess\x02 · \x02!!shoot\x02 (type \x02shoot\x02 to fire) · '
+                    + '\x02!!shootstats\x02. More: \x02!!help fun\x02. I answer you privately, never in the room.');
+                if (isTrusted(nick) || admin) {
+                    reply('Being targeted? Say \x02shazam\x02 and whoever is attacking you is removed.');
+                }
+                if (admin) reply('Operators: \x02!!help mods\x02' + (owner ? ' · \x02!!help owner\x02' : '') + '.');
                 break;
             }
             if (topic === 'fun') {
@@ -6022,47 +6069,45 @@ function handleCommand(chan, nick, message) {
                     + '!!toast <nick> · !!hotseat <nick> · !!dadjoke · !!fact · !!wyr · '
                     + '!!truth · !!dare · !!pickup · !!compliment <nick> · !!howvampire <nick> · '
                     + '!!yt <search>');
-                // The shooting game is a fourth dispatch surface (shoot.js) and
-                // its subcommands are documented nowhere else. !!shoot end is the
-                // one helpcoverage.js says is advertised, and the mercy window
-                // only exists for people who can find out it does.
                 reply('\x02Games\x02: \x02!!findit\x02 · \x02!!numguess\x02 · \x02!!shoot\x02 — '
                     + 'a target goes up and the room types \x02shoot\x02 to fire · '
                     + '\x02!!shoot spare <nick>\x02 cancels a loss · \x02!!shoot end\x02 stops it · '
                     + '\x02!!shootstats\x02 is the board.');
                 break;
             }
-            if (topic === 'mods') {
-                if (!admin) {
-                    // Belt-and-braces for a stale prefixOf: force a WHO
-                    // refresh of this channel so the next retry sees the
-                    // current @ / % state. Owner reported 2026-10-11 that
-                    // rubie, who was opped, got denied here — most likely
-                    // because the +o MODE arrived before we were tracking
-                    // her or during a split. One retry after this ought
-                    // to work for anyone who IS actually an op.
-                    try { send(`WHO ${chan} %cuhnar,152`); } catch (_e) {}
-                    reply('That half is for operators. '
-                        + '(If you ARE one, try again in a few seconds — '
-                        + 'I may have been out of sync with the room.)');
-                    break;
-                }
+            if (topic === 'mods' && admin) {
                 reply('\x02Just say it\x02: \x02Dracula kick <nick>\x02 — also ban, unban, mute, '
                     + 'unmute, voice, devoice, warn. Plain English, no !!, reason optional.');
-                reply('\x02People\x02: !!info <nick> · !!find <host> (who else is on a host) · '
-                    + '!!unquiet · !!unwarn · !!protect add|remove · !!hardban · '
-                    + '!!trust add|del|seed · !!untrust add|del|seed · !!autoban add|remove|list');
-                reply('\x02Room\x02: !!moderate · !!active · !!mod · !!door · !!letin · !!autovoice · '
-                    + '!!history · !!fun · !!topic · !!announce · !!mass kick|ban|voice|devoice');
-                reply('\x02Bot\x02: !!join|!!part #room · !!rooms · !!access · !!aicheck · '
-                    + '!!host on|off|status (host the room: icebreakers, greetings, invites) · '
-                    + '!!recruit on|off|now|all · !!hopup [now] (invite registered regulars to the closed room) · '
-                    + '!!badword · !!strict · !!linkfilter · !!raidguard · '
-                    + '!!sentient · !!nick now|back|status · '
-                    + '!!ai on|off|status (per-room) · !!nsfw on|off|status (owner, per-room)');
+                reply('\x02People\x02: !!info <nick> (anyone) · !!find <host> · !!unquiet · !!unwarn · '
+                    + '!!protect add|remove · !!hardban · !!trust add|del|seed (trust add also lifts a ban-list entry) · '
+                    + '!!untrust add|del|seed · !!autoban add|remove|list · !!whitelist');
+                reply('\x02Ban list\x02 (kept on GitHub, enforced on join): !!banlist · !!banlist find <text> · '
+                    + '!!banlist add <nick|mask> [reason] · !!banlist del <nick|mask>');
+                reply('\x02Room\x02: !!moderate · !!active · !!mod on|off (this room: !!mod on|off #room) · !!door · '
+                    + '!!letin · !!autovoice · !!history · !!fun · !!topic (today\'s topic) · !!announce · '
+                    + '!!mass kick|ban|voice|devoice');
+                reply('\x02Bot\x02: !!join|!!part #room · !!rooms · !!access · '
+                    + '!!host on|off|status (welcomes, icebreakers, invites; an owner\'s on can only be undone by an owner) · '
+                    + '!!recruit on|off|now|all · !!hopup [now] · !!badword · !!strict · !!linkfilter · !!raidguard · '
+                    + '!!sentient · !!nick now|back|status');
                 break;
             }
-            reply('Try \x02!!help\x02, \x02!!help fun\x02 or \x02!!help mods\x02.');
+            if (topic === 'owner' && owner) {
+                reply('\x02Where I speak\x02: only #batcave by myself. \x02!!ai on #room\x02 lets me talk in another room, '
+                    + '\x02!!ai off #room\x02 silences it again (works from anywhere). \x02!!mod on|off #room\x02 '
+                    + 'moderates one room. \x02!!nsfw on|off\x02 makes this room adult (uncensored models, no '
+                    + 'swearing warnings).');
+                reply('\x02Lists & keys\x02: \x02!!banlist import\x02 moves the channel\'s bans to GitHub and clears '
+                    + 'them from the channel · \x02!!aicheck\x02 tests every AI key and shows what each has left today. '
+                    + 'If someone takes your ops or bans you, I give it back and kick them.');
+                break;
+            }
+            if (topic === 'mods' && !admin) {
+                // Belt-and-braces for a stale prefix: refresh, so an op who was
+                // denied by out-of-date state is recognised on the retry.
+                try { send(`WHO ${chan} %cuhnar,152`); } catch (_e) {}
+            }
+            reply('Try \x02!!help\x02 or \x02!!help fun\x02.');
             break;
         }
         case 'seen': {
@@ -6084,6 +6129,12 @@ function handleCommand(chan, nick, message) {
         // Who is this? Role, strikes, host, protection — the intel a mod needs
         // before acting. (Vampire's !info.)
         case 'info': {
+            // Someone else's host, account and other names are for the mods; a
+            // normal user can only look themselves up (it leaked hosts before).
+            if (target && target.toLowerCase() !== nick.toLowerCase() && !admin) {
+                reply('You can check yourself with !!info. Looking up other people is for the operators.');
+                break;
+            }
             const who = target || nick;
             const k = who.toLowerCase();
             const role = isOwner(who) ? 'owner' : isAdmin(who) ? 'admin' : 'user';
@@ -6957,6 +7008,46 @@ function handleCommand(chan, nick, message) {
             break;
         // Trust, edited from the room and kept on the server. `!!whitelist`
         // still works and still only lasts the run; this is the one that sticks.
+        case 'banlist': {
+            // !!banlist [find <text>] — mods; import / add / del — owner or admin.
+            const sub = (args[0] || '').toLowerCase();
+            const room = config.channels[0] || '#batcave';
+            if (!admin) { reply('Access denied.'); break; }
+            if (sub === 'import') {
+                if (!owner) { reply('Owner only.'); break; }
+                banImport = { chan: room, by: nick, masks: [], at: Date.now() };
+                send(`MODE ${room} +b`);
+                reply(`Reading the ban list of ${room}… plain bans will be saved to GitHub and then cleared `
+                    + 'from the channel. Redirects and extbans stay where they are.');
+                break;
+            }
+            if (sub === 'add' && args[1]) {
+                let mask = args[1];
+                if (!mask.includes('!')) {
+                    const uh = hostOf.get(mask.toLowerCase());
+                    mask = uh ? `*!*@${uh.split('@')[1]}` : `${mask}!*@*`;
+                }
+                const added = banList.add(mask, args.slice(2).join(' ') || 'added by hand', nick);
+                reply(added ? `Added ${mask} — saving…` : `${mask} is not a plain ban mask, or is already listed.`);
+                if (added) banList.flush().then((r) => reply(r.ok ? 'Ban list saved to GitHub.' : `NOT saved: ${r.why}`));
+                break;
+            }
+            if ((sub === 'del' || sub === 'remove') && args[1]) {
+                const gone = banList.remove(args[1], (n) => hostOf.get(n));
+                reply(gone.length ? `Removed ${gone.join(', ')} — saving…` : `Nothing on the list matches ${args[1]}.`);
+                if (gone.length) banList.flush().then((r) => reply(r.ok ? 'Ban list saved to GitHub.' : `NOT saved: ${r.why}`));
+                break;
+            }
+            if (sub === 'find' && args[1]) {
+                const hits = banList.find(args[1]).slice(0, 10);
+                reply(hits.length ? hits.map((e) => `${e.m}${e.r ? ` (${e.r})` : ''}`).join(' · ') : 'No match.');
+                break;
+            }
+            reply(`Ban list: ${banList.size} entr${banList.size === 1 ? 'y' : 'ies'} on GitHub (${banList.bytes()} of 48000 bytes). `
+                + 'Anyone matching is kicked as they join. !!banlist import (owner: move the channel\'s bans here) · '
+                + 'find <text> · add <nick|mask> [reason] · del <nick|mask> — or !!trust add <nick|mask> to lift one.');
+            break;
+        }
         case 'trust': {
             if (!admin) { reply('Access denied.'); break; }
             if (!trust.enabled) {
@@ -6976,6 +7067,14 @@ function handleCommand(chan, nick, message) {
             }
             const who = args[1];
             if (args[0] === 'add' && who) {
+                // Owner, 2026-11-29: "the only way i can remove them is to do
+                // !!trust add bannedip and this can remove it from github".
+                const lifted = banList.remove(who, (n) => hostOf.get(n));
+                if (lifted.length) {
+                    reply(`Lifted from the ban list: ${lifted.join(', ')} — saving to GitHub…`);
+                    banList.flush().then((r) => reply(r.ok ? 'Ban list saved.' : `Ban list NOT saved: ${r.why}`));
+                    if (isPlainMask(who)) break;           // a mask, not a person to trust
+                }
                 // Say what was SENT, then what actually happened. Claiming
                 // success first produced two contradictory lines a second
                 // apart — "stored on #batcave-trust, survives restarts 🩸"
@@ -8048,6 +8147,33 @@ function handleLine(line) {
         setTimeout(() => { if (!members.has(key)) send(`JOIN ${chan}`); }, 4000);
         return;
     }
+    // !!banlist import: collect the channel's bans (367), then on the end (368)
+    // save the plain ones to GitHub and only THEN clear them from the channel.
+    if (command === '367' && banImport && chanKey(params[1] || '') === chanKey(banImport.chan)) {
+        if (params[2]) banImport.masks.push(params[2]);
+    }
+    if (command === '368' && banImport && chanKey(params[1] || '') === chanKey(banImport.chan)) {
+        const job = banImport; banImport = null;
+        const plain = job.masks.filter(isPlainMask);
+        const kept = job.masks.length - plain.length;
+        let added = 0;
+        for (const m of plain) if (banList.add(m, 'imported from the channel', job.by)) added += 1;
+        banList.flush().then((r) => {
+            if (!r.ok) {
+                notice(job.by, `Ban list NOT saved to GitHub (${r.why}) — nothing was removed from ${job.chan}.`);
+                return;
+            }
+            // Saved — now clear them from the channel, four per line, through the paced queue.
+            for (let i = 0; i < plain.length; i += 4) {
+                const batch = plain.slice(i, i + 4);
+                send(`MODE ${job.chan} -${'b'.repeat(batch.length)} ${batch.join(' ')}`);
+            }
+            notice(job.by, `Ban list: ${job.masks.length} found in ${job.chan}, ${added} new saved to GitHub `
+                + `(${banList.size} total), ${plain.length} cleared from the channel. ${kept} left in the channel `
+                + '(redirects/extbans). Matching people are kicked on arrival from now on.');
+            log('BANLIST', `imported ${added} (${plain.length} cleared, ${kept} kept) from ${job.chan}`);
+        });
+    }
     if (command === '482') {
         const c = params[1] || '';
         opped.delete(chanKey(c));
@@ -8555,7 +8681,7 @@ function handleLine(line) {
         // this person. Only in home channel (gated inside the function).
         try { maybeProactiveJoinCallback(nick, c); } catch (e) { /* never block join flow */ }
         try { if (ready && nick.toLowerCase() !== String(currentNick).toLowerCase()) host.onJoin(c, nick); } catch (e) { /* never block join flow */ }
-        try { if (ready && homeChannels.has(chanKey(c))) kickIfTrouble(c, nick); } catch (e) { log('MOD', `trouble check: ${e.message}`); }
+        try { if (ready && homeChannels.has(chanKey(c)) && !enforceBanList(c, nick)) kickIfTrouble(c, nick); } catch (e) { log('MOD', `trouble check: ${e.message}`); }
 
         // Hop a registered regular up into the closed room, silently. Gated on
         // `ready` so a reconnect's arrivals do not trigger a burst, and tried
