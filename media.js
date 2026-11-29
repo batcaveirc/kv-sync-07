@@ -45,15 +45,82 @@ class Limiter {
     }
 }
 
+// Several temporary hosts, tried in order: a host that refuses GitHub's
+// servers must not take the feature down (the first live !!img failed in a
+// second, before a picture could even have been drawn).
+const HOSTS = [
+    {
+        name: 'litterbox',
+        async send(buf, filename, f) {
+            const form = new FormData();
+            form.append('reqtype', 'fileupload');
+            form.append('time', '72h');
+            form.append('fileToUpload', new Blob([buf]), filename);
+            const res = await f('https://litterbox.catbox.moe/resources/internals/api.php', { method: 'POST', body: form });
+            const text = (await res.text()).trim();
+            if (!res.ok || !/^https:\/\//.test(text)) throw new Error(`litterbox HTTP ${res.status} ${text.slice(0, 60)}`);
+            return text;
+        },
+    },
+    {
+        name: 'tmpfiles',
+        async send(buf, filename, f) {
+            const form = new FormData();
+            form.append('file', new Blob([buf]), filename);
+            const res = await f('https://tmpfiles.org/api/v1/upload', { method: 'POST', body: form });
+            const j = res.ok ? await res.json() : null;
+            const u = j?.data?.url;
+            if (!u) throw new Error(`tmpfiles HTTP ${res.status}`);
+            // The page link → the direct file link, so it opens as the picture.
+            return u.replace('://tmpfiles.org/', '://tmpfiles.org/dl/');
+        },
+    },
+    {
+        name: 'catbox',
+        async send(buf, filename, f) {
+            const form = new FormData();
+            form.append('reqtype', 'fileupload');
+            form.append('fileToUpload', new Blob([buf]), filename);
+            const res = await f('https://catbox.moe/user/api.php', { method: 'POST', body: form });
+            const text = (await res.text()).trim();
+            if (!res.ok || !/^https:\/\//.test(text)) throw new Error(`catbox HTTP ${res.status} ${text.slice(0, 60)}`);
+            return text;
+        },
+    },
+];
+
 async function upload(buf, filename, f = fetch) {
-    const form = new FormData();
-    form.append('reqtype', 'fileupload');
-    form.append('time', '72h');
-    form.append('fileToUpload', new Blob([buf]), filename);
-    const res = await f('https://litterbox.catbox.moe/resources/internals/api.php', { method: 'POST', body: form });
-    const text = (await res.text()).trim();
-    if (!res.ok || !/^https:\/\//.test(text)) throw new Error(`upload failed (HTTP ${res.status})`);
-    return text;
+    const errs = [];
+    for (const h of HOSTS) {
+        try { return await h.send(buf, filename, f); } catch (e) { errs.push(e.message); }
+    }
+    throw new Error(`every upload host refused — ${errs.join('; ')}`);
+}
+
+/** !!aicheck: is the Cloudflare token valid, and does Groq's voice model answer? Never prints a key. */
+async function probe(f = fetch) {
+    const out = [];
+    const token = process.env.CLOUDFLARE_API_TOKEN;
+    if (!token || !process.env.CLOUDFLARE_ACCOUNT_ID) out.push(`Cloudflare: ${token ? 'no CLOUDFLARE_ACCOUNT_ID' : 'no CLOUDFLARE_API_TOKEN'}`);
+    else {
+        try {
+            const r = await f('https://api.cloudflare.com/client/v4/user/tokens/verify', { headers: { Authorization: `Bearer ${token}` } });
+            const j = r.ok ? await r.json() : null;
+            out.push(`Cloudflare token: ${r.ok ? (j?.result?.status || 'ok') : `HTTP ${r.status}`}`);
+        } catch (e) { out.push(`Cloudflare: ${e.message}`); }
+    }
+    const key = process.env.GROQ_API_KEY || process.env.GROQ_API_KEY_2;
+    if (key) {
+        try {
+            const r = await f('https://api.groq.com/openai/v1/audio/speech', {
+                method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model: VOICE_MODEL, voice: VOICE, input: 'ok', response_format: 'wav' }),
+            });
+            const why = r.ok ? 'OK' : `HTTP ${r.status} ${(typeof r.text === 'function' ? await r.text().catch(() => '') : '').slice(0, 90)}`;
+            out.push(`Groq voice: ${why}`);
+        } catch (e) { out.push(`Groq voice: ${e.message}`); }
+    }
+    return out;
 }
 
 async function image(prompt, f = fetch) {
@@ -65,7 +132,10 @@ async function image(prompt, f = fetch) {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: String(prompt).slice(0, 900), steps: 6 }),
     });
-    if (!res.ok) throw Object.assign(new Error(`Cloudflare HTTP ${res.status}`), { status: res.status });
+    if (!res.ok) {
+        const body = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+        throw Object.assign(new Error(`Cloudflare HTTP ${res.status} ${body.slice(0, 120)}`), { status: res.status });
+    }
     const j = await res.json();
     const b64 = j?.result?.image || j?.image;        // the docs show either shape
     if (!b64) throw new Error('Cloudflare returned no image');
@@ -80,10 +150,13 @@ async function voice(text, f = fetch) {
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: VOICE_MODEL, voice: VOICE, input: String(text).slice(0, 200), response_format: 'wav' }),
     });
-    if (!res.ok) throw Object.assign(new Error(`Groq voice HTTP ${res.status}`), { status: res.status });
+    if (!res.ok) {
+        const body = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+        throw Object.assign(new Error(`Groq voice HTTP ${res.status} ${body.slice(0, 120)}`), { status: res.status });
+    }
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 100) throw new Error('Groq returned no audio');
     return upload(buf, 'voice.wav', f);
 }
 
-module.exports = { image, voice, upload, refuse, Limiter, MINOR, SEXUAL };
+module.exports = { image, voice, upload, probe, refuse, Limiter, MINOR, SEXUAL, HOSTS };

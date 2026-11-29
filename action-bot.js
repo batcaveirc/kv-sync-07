@@ -6784,6 +6784,7 @@ function handleCommand(chan, nick, message) {
                     + (benched.length ? ` · benched: ${benched.join(', ')}` : ''));
                 // What each account has left, from the services themselves.
                 try { const l = await adultAi.limits(); if (l.length) reply(`Limits — ${l.join(' · ')}`); } catch (e) { /* best-effort */ }
+                try { const m = await media.probe(); if (m.length) reply(`Pictures & voice — ${m.join(' · ')}`); } catch (e) { /* best-effort */ }
             })();
             break;
         }
@@ -7035,7 +7036,9 @@ function handleCommand(chan, nick, message) {
                 log('MEDIA', `${nick} ${isImg ? 'img' : 'speak'} → ${url}`);
             }).catch((e) => {
                 log('MEDIA', `${isImg ? 'img' : 'speak'} failed: ${e.message}`);
+                // The owner gets the real reason; everyone else a plain line.
                 reply(e.setup ? `Not set up yet — ${e.message}.`
+                    : owner ? `It failed: ${String(e.message).slice(0, 220)}`
                     : (isImg ? 'The picture did not come out — try again in a minute.' : 'The voice did not come out — try again in a minute.'));
             });
             break;
