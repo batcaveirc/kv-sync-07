@@ -3038,6 +3038,44 @@ function guardVictim(chan, attacker, message) {
     setTimeout(() => endGuard(chan, victim), guardian.minutes * 60000);
 }
 
+const ATTACK_DEVOICE_MIN = Math.max(1, Number(process.env.ATTACK_DEVOICE_MIN) || 30);
+
+/**
+ * Take someone's voice for `mins`, quietly: the room already heard the
+ * clapback line, so no roast here; the offender and the mods are told.
+ */
+function devoiceFor(chan, nick, mins, reason) {
+    if (!opped.has(chanKey(chan))) { log('MOD', `cannot de-voice ${nick} in ${chan}: no ops`); return; }
+    const key = `${chanKey(chan)}|${nick.toLowerCase()}`;
+    serving.set(key, Date.now() + mins * 60000);
+    send(`MODE ${chan} -v ${nick}`);
+    verdictNotice(nick, reason, `Your voice is back in ${mins}m.`);
+    modReport(chan, nick, `de-voiced ${mins}m`, reason);
+    setTimeout(() => {
+        serving.delete(key);
+        const here = members.get(chanKey(chan));
+        if (here && [...here].some((m) => m.toLowerCase() === nick.toLowerCase())) send(`MODE ${chan} +v ${nick}`);
+    }, mins * 60000).unref?.();
+}
+
+/**
+ * Ops for a whitelisted/trusted regular who is being attacked, on the
+ * guardian's timer (guardian.minutes) so it always comes back off. Told
+ * privately — the room is not given a running commentary.
+ */
+function armVictim(chan, victim, attacker) {
+    const ch = chanKey(chan);
+    if (!opped.has(ch) || !isTrusted(victim)) return;
+    const why = guardian.refuse(ch, victim, tierOf(chan, attacker), /[~&@%]/.test(prefixIn(ch, victim)));
+    if (why) { log('MOD', `Not opping ${victim}: ${why}`); return; }
+    guardian.grant(ch, victim);
+    send(`MODE ${chan} +o ${victim}`);
+    notice(victim, `\x0309[GUARD]\x03 ${attacker} went after you, so they are de-voiced and you have ops `
+        + `for ${guardian.minutes}m — remove them yourself if you want. 🦇`);
+    log('MOD', `Guardian: opped ${victim} in ${chan} (attacked by ${attacker}).`);
+    setTimeout(() => endGuard(chan, victim), guardian.minutes * 60000);
+}
+
 /**
  * The same person attacked by a series of DIFFERENT names.
  *
@@ -8543,14 +8581,30 @@ function handleLine(line) {
         if (isSpeakerHere) {
             try {
                 const hit = clapback.check(msg, nick, {
-                    isProtected: (n) => isOwner(n) || isAdmin(n) || isTrusted(n) || isOneOfOurs(n),
+                    isProtected: (n) => isOwner(n) || isAdmin(n) || isTrusted(n) || isOneOfOurs(n)
+                        || isChannelMod(tgt, n),
                     nsfw: nsfwRooms.has(chanKey(tgt)),
                     severe: severeWords,
                 });
                 if (hit) {
                     say(tgt, hit.line);
-                    if (hit.tier >= 2) warnUser(tgt, nick, hit.reason);
-                    if (hit.tier >= 3) kickUser(tgt, nick, hit.reason);
+                    // Owner, 2026-11-29: tighter only when a MOD is attacked; a
+                    // whitelisted/trusted regular gets the attacker de-voiced 30m
+                    // and ops (timed) to deal with it; anyone else goes through
+                    // the ordinary ladder (clapback never fires for them).
+                    const victimIsMod = isOwner(hit.who) || isAdmin(hit.who) || isChannelMod(tgt, hit.who)
+                        || isOneOfOurs(hit.who);
+                    if (victimIsMod) {
+                        if (hit.tier >= 3) banUser(tgt, nick, `${hit.reason} (${hit.who})`);
+                        else if (hit.tier >= 2) kickUser(tgt, nick, `${hit.reason} (${hit.who})`);
+                        else warnUser(tgt, nick, `${hit.reason} (${hit.who})`);
+                    } else if (isTrusted(hit.who)) {
+                        devoiceFor(tgt, nick, ATTACK_DEVOICE_MIN, `${hit.reason} (${hit.who})`);
+                        armVictim(tgt, hit.who, nick);
+                    }
+                    // Handled. The word filter below would otherwise punish the
+                    // same line again — a 1m de-voice that cut the 30m one short.
+                    if (victimIsMod || isTrusted(hit.who)) return;
                 }
             } catch (e) { log('MOD', `clapback: ${e.message}`); }
         }
