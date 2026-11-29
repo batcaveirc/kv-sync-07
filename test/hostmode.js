@@ -174,6 +174,21 @@ function world(opts = {}) {
     release('hey riya! megha, ask her where she is from'); await new Promise((r) => setImmediate(r));
     c('a welcome is dropped if they left while it was being written', w.said.length === 0, JSON.stringify(w.said));
 
+
+    console.log('\n— minors, and the other bot getting there first —');
+    w = world(); w.host.on('#batcave'); w.host.d.isMinor = (n) => /14|15/.test(n); w.present = ['female14', 'riya', 'megha'];
+    w.host.onJoin('#batcave', 'female14'); w.host.onJoin('#batcave', 'riya');
+    await w.tick();
+    c('a nick that advertises being under 18 is never welcomed', w.said.length === 1 && !/female14/.test(w.said[0]), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave'); w.present = ['riya', 'megha'];
+    w.host.onJoin('#batcave', 'riya');
+    let rel; w.host.d.ai = () => new Promise((r) => { rel = r; });
+    w.host.tick();
+    w.lines.push({ at: w.t + 1, nick: 'Luna1', msg: 'heyy riya!' });      // Andromeda welcomes first
+    w.t += 5000;
+    rel('hey riya, megha — where are you both from?'); await new Promise((r) => setImmediate(r));
+    c('a welcome is dropped if the other bot spoke while it was being written', w.said.length === 0, JSON.stringify(w.said));
+
     console.log('\n— load —');
     w = world({ aiPerHour: 2 }); w.host.on('#batcave');
     for (let i = 0; i < 6; i++) {

@@ -268,8 +268,12 @@ const UNDERAGE_TEEN = /(^|[^a-z0-9])((f|m)[\s_-]?1[0-7]([^0-9]|$)|1[0-7][\s_-]?(
 // here costs one invitation nobody sends, and a false negative invites a
 // child into an adult room.
 const UNDERAGE_SINGLE = /(^|[^a-z0-9])((f|m)\s?[1-9]|[1-9]\s?(f|m|yo|yrs?|y))([^a-z0-9]|$)/i;
+// A word that says who they are, then an age: "female14" joined #batcave and
+// was welcomed by name on 2026-11-29. The other patterns need f/m/yo AFTER the
+// number or a boundary BEFORE it, and this has neither.
+const UNDERAGE_WORD = /(female|girl|ladki|gurl|boy|male|ladka|kid|teen)[\s_-]?1[0-7]([^0-9]|$)/i;
 const UNDERAGE = {
-    test: (s) => UNDERAGE_TEEN.test(String(s)) || UNDERAGE_SINGLE.test(String(s)),
+    test: (s) => UNDERAGE_TEEN.test(String(s)) || UNDERAGE_SINGLE.test(String(s)) || UNDERAGE_WORD.test(String(s)),
 };
 
 const NEVER = new Set(['chanserv', 'nickserv', 'operserv', 'hostserv', 'memoserv',
@@ -837,7 +841,7 @@ const NICK_RULES = {
     hints: DEFAULT_HINTS, unwelcome: UNWELCOME, solicit: [...SOLICIT], solicitSuffix: SOLICIT_SUFFIX,
     subject: [...SUBJECT], offer: [...OFFER], never: [...NEVER],
     femWord: FEM_WORD.source, femAge: FEM_AGE.source, femMark: FEM_MARK.source,
-    underageTeen: UNDERAGE_TEEN.source, underageSingle: UNDERAGE_SINGLE.source,
+    underageTeen: UNDERAGE_TEEN.source, underageSingle: UNDERAGE_SINGLE.source, underageWord: UNDERAGE_WORD.source,
 };
 
 module.exports = { Discovery, Recruiter, NICK_RULES };

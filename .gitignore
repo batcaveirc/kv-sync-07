@@ -3,3 +3,4 @@ node_modules/
 .env.*
 npm-debug.log*
 package-lock.json
+ai_room_state.json

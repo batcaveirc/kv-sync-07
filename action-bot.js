@@ -197,7 +197,13 @@ const isOurChannel = (c) => channelSet.has(chanKey(c)) || game.isGameChannel(c);
 const aiDisabledHome = new Set();
 const aiEnabledGuest = new Set();
 const nsfwRooms = new Set();
-const _aiStatePath = require('path').join(__dirname, 'ai_room_state.json');
+// Per-room moderation (owner, 2026-11-29: "!!mod on #roomname"). A home room
+// is moderated unless switched off; any other room only once switched on.
+const modRoomOff = new Set();
+const modGuestOn = new Set();
+// AI_STATE_PATH lets each test run use its own file (a shared one leaked a
+// room switched on by one test into the next).
+const _aiStatePath = process.env.AI_STATE_PATH || require('path').join(__dirname, 'ai_room_state.json');
 try {
     const _fs = require('fs');
     if (_fs.existsSync(_aiStatePath)) {
@@ -205,6 +211,8 @@ try {
         for (const r of (_state.disabled || [])) aiDisabledHome.add(String(r).toLowerCase());
         for (const r of (_state.enabled_guest || [])) aiEnabledGuest.add(String(r).toLowerCase());
         for (const r of (_state.nsfw || [])) nsfwRooms.add(String(r).toLowerCase());
+        for (const r of (_state.mod_off || [])) modRoomOff.add(String(r).toLowerCase());
+        for (const r of (_state.mod_guest || [])) modGuestOn.add(String(r).toLowerCase());
     }
 } catch (_e) { /* missing / corrupt file is fine; defaults apply */ }
 function saveAiState() {
@@ -213,12 +221,15 @@ function saveAiState() {
             disabled: [...aiDisabledHome].sort(),
             enabled_guest: [...aiEnabledGuest].sort(),
             nsfw: [...nsfwRooms].sort(),
+            mod_off: [...modRoomOff].sort(),
+            mod_guest: [...modGuestOn].sort(),
         }));
     } catch (e) { log('AI', `state save failed: ${e.message}`); }
 }
 function isAiEnabled(chan) {
     const k = chanKey(chan);
-    if (homeChannels.has(k)) return !aiDisabledHome.has(k);
+    // Only the main room is on by default; every other room needs the owner's !!ai on.
+    if (k === chanKey(config.channels[0] || '#batcave')) return !aiDisabledHome.has(k);
     return aiEnabledGuest.has(k);
 }
 // The room's answer when somebody turns on one of ours (clapback.js).
@@ -1377,6 +1388,8 @@ const host = new Host({
     invite: (n, c) => recruiter.inviteRound(n, true, c),
     ai: (prompt) => generateProactiveLine(prompt),
     aiOk: () => aiRateOk(),
+    isMinor: (n) => recruiter.unwelcome(n) === 'underage',
+    isMe: (n) => isMe(n),
 }, {
     roomTarget: Number(process.env.HOST_ROOM_TARGET) || 25,
     aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 10,
@@ -1465,7 +1478,11 @@ function armAI(why, chan) {
 }
 // No auto-moderation inside a running game: nobody should be kicked mid-round
 // for a word, and a compartment filling up is not a raid.
-function moderationOff(chan) { return !modEnabled || game.isGameChannel(chan); }
+function moderationOff(chan) {
+    const k = chanKey(chan);
+    if (!modEnabled || game.isGameChannel(chan) || modRoomOff.has(k)) return true;
+    return !homeChannels.has(k) && !modGuestOn.has(k);   // other rooms: only when switched on
+}
 
 // --- Helpers ---
 function log(type, msg) { console.log(`[${type}] ${msg}`); }
@@ -1644,8 +1661,11 @@ const SPEAK_ANYWHERE = /^(1|on|yes|true)$/i.test(process.env.SPEAK_ANYWHERE || '
 const gaggedLogged = new Set();
 function mayPostIn(chan) {
     const k = chanKey(chan);
-    if (homeChannels.has(k)) return true;
-    if (findItRoom && k === chanKey(findItRoom)) return true;
+    // Owner, 2026-11-29: "#batcave only" — every other room, the emoji room and
+    // the games room included, stays silent until the OWNER types !!ai on
+    // there. Moderation actions (MODE/KICK) and notices to people still go out.
+    if (k === chanKey(config.channels[0] || '#batcave')) return true;
+    if (aiEnabledGuest.has(k)) return true;
     // The trust constants are declared further down; `typeof` does not protect
     // against the temporal dead zone, so read them defensively.
     try { if (TRUST_CHANNEL && k === chanKey(TRUST_CHANNEL)) return true; } catch (e) { /* not yet */ }
@@ -6319,21 +6339,27 @@ function handleCommand(chan, nick, message) {
         case 'ai': {
             if (!isOwner(nick)) { reply('Owner only.'); break; }
             const arg = (args[0] || '').toLowerCase();
+            // "!!ai on #room" works from anywhere (owner, 2026-11-29).
+            if ((args[1] || '').startsWith('#')) chan = args[1];
             const k = chanKey(chan);
             const isHome = homeChannels.has(k);
+            // Outside the main room this is also the SPEAK switch: the bot posts
+            // nothing in a room until the owner turns it on there.
+            const isMain = k === chanKey(config.channels[0] || '#batcave');
             if (arg === 'on') {
                 if (isHome) aiDisabledHome.delete(k);
-                else aiEnabledGuest.add(k);
+                if (!isMain) aiEnabledGuest.add(k);
                 saveAiState();
-                say(chan, `[AI in ${chan}: ENABLED${isHome ? '' : ' (guest room)'}]`);
+                reply(`AI in ${chan}: ON${isMain ? '' : ' — I may now speak in this room'}.`);
             } else if (arg === 'off') {
                 if (isHome) aiDisabledHome.add(k);
-                else aiEnabledGuest.delete(k);
+                aiEnabledGuest.delete(k);
                 saveAiState();
-                say(chan, `[AI in ${chan}: DISABLED]`);
+                reply(`AI in ${chan}: OFF${isMain ? '' : ' — silent here again'}.`);
             } else if (arg === 'status' || !arg) {
                 const on = isAiEnabled(chan);
-                reply(`AI in ${chan}: ${on ? 'ON' : 'OFF'} (${isHome ? 'home' : 'guest'} room). Toggle with !!AI on|off.`);
+                reply(`AI in ${chan}: ${on ? 'ON' : 'OFF'}. `
+                    + (isMain ? 'Main room — I always speak here.' : `${mayPostIn(chan) ? 'I may speak here.' : 'Silent here'} — !!ai on|off.`));
             } else {
                 reply('Usage: !!AI on | off | status');
             }
@@ -6553,12 +6579,32 @@ function handleCommand(chan, nick, message) {
             }, 5000);
             break;
         }
-        case 'mod':
+        case 'mod': {
             if (!admin) { reply('Access denied.'); break; }
+            // "!!mod on|off #room" — one room, from anywhere (owner only for a
+            // room other than this one). Without a room: everywhere, as before.
+            const room = (args[1] || '').startsWith('#') ? args[1] : '';
+            if (room) {
+                if (!owner && chanKey(room) !== chanKey(chan)) { reply('Owner only for another room.'); break; }
+                const rk = chanKey(room);
+                const home = homeChannels.has(rk);
+                if (args[0] === 'on') { modRoomOff.delete(rk); if (!home) modGuestOn.add(rk); }
+                else if (args[0] === 'off') { modRoomOff.add(rk); modGuestOn.delete(rk); }
+                saveAiState();
+                // Only rooms joined as OUR room reach the moderation path; a room I
+                // merely watch (a recruit source) is handled as watch-only.
+                const inIt = isOurChannel(room);
+                reply(`Moderation in ${room}: ${moderationOff(room) ? 'OFF' : 'ON'}`
+                    + (!home && !inIt ? ` — it is not one of my rooms yet; !!join ${room} first.` : '')
+                    + (!home && !opped.has(rk) && inIt ? ' — I need ops there to act.' : '')
+                    + (home ? '' : ' (I act silently there; nothing is posted unless !!ai is on).'));
+                break;
+            }
             if (args[0] === 'on') { modEnabled = true; reply( '\x0304[MOD]\x03 Auto-moderation ON.'); }
             else if (args[0] === 'off') { modEnabled = false; reply( '\x0304[MOD]\x03 Auto-moderation OFF — only severe words and kick-protection remain.'); }
-            else reply( `Auto-moderation is ${modEnabled ? 'ON' : 'OFF'}. Use !!mod on|off.`);
+            else reply( `Auto-moderation is ${modEnabled ? 'ON' : 'OFF'} everywhere. !!mod on|off [#room]`);
             break;
+        }
         case 'unquiet':
             if (!admin) { reply('Access denied.'); break; }
             if (!target) { reply('Usage: !!unquiet <nick>'); break; }
@@ -8864,6 +8910,13 @@ function handleLine(line) {
         // path's own isSpeakerHere check below).
         if (isSpeakerHere) host.onLine(tgt, nick, msg);
         if (!isSpeakerHere) {
+            // A room the owner switched moderation on for (!!mod on #room).
+            if (!moderationOff(tgt)) {
+                try {
+                    if (scriptedModeration(tgt, nick, msg)) return;
+                    if (sentientMode) sentientModeration(tgt, nick, msg);
+                } catch (e) { log('MOD', `guest moderation in ${tgt}: ${e.message}`); }
+            }
             if (isAiEnabled(tgt) && addressedToUs(msg)) {
                 const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
                 const speaker = firstNamed(msg, everyBot);

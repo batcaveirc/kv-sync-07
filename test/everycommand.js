@@ -54,6 +54,17 @@ const callerFor = (cmd) => (FUN.has(cmd) ? `Tester${++testerN}` : 'Vikram');
     sock.write(`:srv 353 Dracula = ${room} :@Dracula @Vikram LiBu\r\n:srv 366 Dracula ${room} :End\r\n`);
   }
   await wait(1000);
+  // CHANGED ON PURPOSE 2026-11-29 (owner): "#batcave only" — the bot is silent
+  // in every other room, the games room included, until the OWNER runs
+  // !!ai on #room. So: prove it is silent first, then switch it on, then test.
+  const mark = out.length;
+  sock.write(':LiBu!l@h PRIVMSG #batcave-games :!!8ball will it rain\r\n');
+  await wait(2000);
+  const since = out.slice(mark);
+  c('the games room is silent until the owner switches it on',
+    !since.some(l=>/^PRIVMSG #batcave-games /.test(l)), since.filter(l=>/#batcave-games/.test(l)).join(' | '));
+  sock.write(':Vikram!v@h PRIVMSG #batcave :!!ai on #batcave-games\r\n');
+  await wait(1500);
 
   console.log('— the games room must be one of ours —');
   c('Dracula JOINs the FindIt room', out.some(l=>/^JOIN .*#batcave-games/.test(l)),

@@ -231,6 +231,7 @@ class Host {
         // "delhinaughtyfem" seven seconds after she had been de-voiced and left.
         const here = new Set((this.d.present ? this.d.present(chan) : []).map((n) => n.toLowerCase()));
         s.arrivals = (s.arrivals || []).filter((a) => t - a.at <= this.o.arrivalWithin
+            && !this._minor(a.nick)
             && (!this.d.present || here.has(a.nick.toLowerCase()))
             && !(this.punished.get(a.nick.toLowerCase()) > t - 30 * MIN));
         if (s.arrivals.length && t - s.lastGreet >= this.o.greetGap) {
@@ -245,7 +246,7 @@ class Host {
             const newSet = new Set(names.map((n) => n.toLowerCase()));
             const spoke = this._humanLines(chan, 30 * MIN).map((e) => e.nick).reverse();
             const pool = [...spoke, ...(this.d.present ? this.d.present(chan) : [])]
-                .filter((n) => !newSet.has(n.toLowerCase()) && !this.d.isOurs(n)
+                .filter((n) => !newSet.has(n.toLowerCase()) && !this.d.isOurs(n) && !this._minor(n)
                     && !(this.punished.get(n.toLowerCase()) > t - 30 * MIN));
             this._welcome(s, who, pool[0] || '', this._humanLines(chan, this.o.lullWindow));
             return;
@@ -258,7 +259,7 @@ class Host {
             const answered = this._humanLines(chan, t - g.at)
                 .some((e) => e.at > g.at && e.nick.toLowerCase() !== g.nick.toLowerCase());
             s.greetFor = null;
-            if (!answered && this._stillHere(chan, [g.nick])) {
+            if (!answered && this._stillHere(chan, [g.nick]) && !this._minor(g.nick)) {
                 s.lastGreet = t;
                 s.greeted += 1;
                 this.d.say(chan, fill(pick(GREETINGS, () => this._rnd()), { n: g.nick }));
@@ -275,7 +276,7 @@ class Host {
         const last = recent.length ? recent[recent.length - 1].at : 0;
         const hereNow = this._hereSet(chan);
         const talkers = [...new Set(recent.map((e) => e.nick))]
-            .filter((n) => !this.d.present || hereNow.has(n.toLowerCase()));
+            .filter((n) => (!this.d.present || hereNow.has(n.toLowerCase())) && !this._minor(n));
         if (talkers.length >= 2 && last && t - last >= this.o.lullAfter) {
             this._icebreak(s, talkers.slice(-2), recent);
             return;
@@ -285,6 +286,7 @@ class Host {
         //    of them. This is what turns a room of strangers into a room.
         const silentFor = last ? t - last : Infinity;
         const present = (this.d.present ? this.d.present(chan) : []).filter((n) => !this.d.isOurs(n)
+            && !this._minor(n)
             && !(this.punished.get(n.toLowerCase()) > t - 30 * MIN));
         if (silentFor >= this.o.openerSilence && present.length >= 2) {
             const shuffled = present.slice().sort(() => this._rnd() - 0.5);
@@ -324,6 +326,15 @@ class Host {
         if (this.d.aiOk && !this.d.aiOk()) return false;
         this.aiCalls.push(t);
         return true;
+    }
+
+    /** A nick that advertises being under 18: never welcomed, greeted or paired. */
+    _minor(nick) { return Boolean(this.d.isMinor && this.d.isMinor(nick)); }
+
+    /** Did another of OUR bots speak after `since`? Then this line is stale. */
+    _oursSpokeSince(chan, since) {
+        return (this.d.lines(chan) || []).some((e) => e && e.at > since && this.d.isOurs(e.nick)
+            && !(this.d.isMe && this.d.isMe(e.nick)));
     }
 
     /** Lowercased nicks in the room right now. */
@@ -369,24 +380,32 @@ class Host {
             + `Greet ${who} by name`
             + (other ? ` and get them talking with ${other} (name both): a fresh, personal question for the two `
                 + 'of them, or a hook from the recent chat.' : ', and ask them something fresh and personal.')
-            + ' Under 25 words. No explanation.' + this._dontRepeat();
+            + ' Under 25 words. No explanation. Only mention things that are IN the recent lines — never '
+            + 'invent what anyone said, posted or did.' + this._dontRepeat();
         s.busy = true;
+        const started = this._now();
         Promise.resolve(this.d.ai(prompt))
             .then((line) => {
                 const first = who.split(/,| and /)[0].trim();
                 const ok = line && line.includes(first) && (!other || line.includes(other)) && line.length <= 240
                     && !this._namesAbsent(s.chan, line);
                 if (ok) this.lines.noteAi(line);
-                this._sayIfHere(s, who.split(/, | and /).concat(other ? [other] : []), ok ? line : canned());
+                this._sayIfHere(s, who.split(/, | and /).concat(other ? [other] : []), ok ? line : canned(), started);
             })
-            .catch(() => this._sayIfHere(s, who.split(/, | and /).concat(other ? [other] : []), canned()))
+            .catch(() => this._sayIfHere(s, who.split(/, | and /).concat(other ? [other] : []), canned(), started))
             .finally(() => { s.busy = false; });
     }
 
     /** Say it only if everyone it names is still in the room. */
-    _sayIfHere(s, names, line) {
+    _sayIfHere(s, names, line, since = 0) {
         if (!this._stillHere(s.chan, names)) {
             this.d.log('HOST', `${s.chan}: dropped a line — ${names.join(', ')} no longer all here`);
+            return;
+        }
+        // The AI took seconds to write it; if the other bot spoke meanwhile, the
+        // room already has its welcome (both welcomed the same pair, 24s apart).
+        if (since && this._oursSpokeSince(s.chan, since)) {
+            this.d.log('HOST', `${s.chan}: dropped a line — another of our bots spoke while it was being written`);
             return;
         }
         this.d.say(s.chan, line);
@@ -406,17 +425,19 @@ class Host {
             + ``
             + `Say ONE short, casual line, like a friendly regular would, that gets ${a} and ${b} talking `
             + 'to EACH OTHER — a fresh, specific question or a playful observation (use something either '
-            + 'said if you can). Name both of them. Under 22 words. No greeting, no explanation.'
+            + 'said if you can). Name both of them. Under 22 words. No greeting, no explanation. Only mention '
+            + 'things that are IN the recent lines — never invent what anyone said, posted or did.'
             + this._dontRepeat();
         s.busy = true;
+        const started = this._now();
         Promise.resolve(this.d.ai(prompt))
             .then((line) => {
                 const ok = line && line.includes(a) && line.includes(b) && line.length <= 240
                     && !this._namesAbsent(s.chan, line);
                 if (ok) this.lines.noteAi(line);
-                this._sayIfHere(s, [a, b], ok ? line : canned());
+                this._sayIfHere(s, [a, b], ok ? line : canned(), started);
             })
-            .catch(() => this._sayIfHere(s, [a, b], canned()))
+            .catch(() => this._sayIfHere(s, [a, b], canned(), started))
             .finally(() => { s.busy = false; });
     }
 }
