@@ -3935,8 +3935,14 @@ function banMask(nick, wide) {
 //   the mods     → the real reason, privately, so a removal can be checked
 // MOD_PUBLIC=reasons restores the old public "[MOD] nick — reason" lines.
 const MOD_PUBLIC = String(process.env.MOD_PUBLIC || 'roast').trim().toLowerCase();
-const ATTACKER_NOTICES = String(process.env.ATTACKER_NOTICES || '')
-    .split(/\r?\n|\|/).map((x) => x.trim()).filter(Boolean);
+// One message per line, or separated by "|" — or, when the secret has neither,
+// by commas: the owner typed three messages "with comma" and all three arrived
+// glued into one notice.
+const ATTACKER_NOTICES = (() => {
+    const raw = String(process.env.ATTACKER_NOTICES || '');
+    const sep = /\r?\n|\|/.test(raw) ? /\r?\n|\|/ : /,/;
+    return raw.split(sep).map((x) => x.trim()).filter(Boolean);
+})();
 if (!ATTACKER_NOTICES.length) log('INFO', 'ATTACKER_NOTICES not set — offenders get the plain verdict notice.');
 let modReportTimes = [];
 
@@ -3963,6 +3969,7 @@ function roastInRoom(chan, nick, reason) {
 }
 
 function verdictNotice(nick, reason, outcome) {
+    try { host.onPunished(nick); } catch (e) { /* host not built yet */ }
     if (ATTACKER_NOTICES.length) {
         const pick = ATTACKER_NOTICES[Math.floor(Math.random() * ATTACKER_NOTICES.length)];
         notice(nick, pick.split('{nick}').join(nick).split('{outcome}').join(outcome));

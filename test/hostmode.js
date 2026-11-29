@@ -136,13 +136,24 @@ function world(opts = {}) {
     w = world(); w.host.on('#batcave'); w.present = ['megha'];
     await w.tick();
     c('but not with only one person to talk to', w.said.length === 0, JSON.stringify(w.said));
-    w = world(); w.host.on('#batcave');
+    w = world(); w.host.on('#batcave'); w.present = ['riya', 'sana', 'neha'];
     w.host.onJoin('#batcave', 'riya'); w.host.onJoin('#batcave', 'sana'); w.host.onJoin('#batcave', 'Luna1');
     await w.tick();
     c('new arrivals are welcomed together, by name, never our own bots',
       w.said.length === 1 && /riya and sana/.test(w.said[0]) && !/Luna1/.test(w.said[0]), JSON.stringify(w.said));
     w.host.onJoin('#batcave', 'neha'); w.t += 30000; await w.tick();
     c('and the next welcome waits a couple of minutes', w.said.length === 1, JSON.stringify(w.said));
+
+
+    console.log('\n— never welcome someone who left or was just punished —');
+    w = world(); w.host.on('#batcave'); w.present = ['riya', 'megha'];
+    w.host.onJoin('#batcave', 'delhinaughtyfem'); w.host.onJoin('#batcave', 'riya');
+    await w.tick();
+    c('somebody who already left is not welcomed', w.said.length === 1 && !/delhinaughtyfem/.test(w.said[0]) && /riya/.test(w.said[0]), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave'); w.present = ['troll', 'megha'];
+    w.host.onJoin('#batcave', 'troll'); w.host.onPunished('troll');
+    await w.tick();
+    c('somebody the bot just punished is not welcomed or paired', !w.said.some((l) => /troll/.test(l)), JSON.stringify(w.said));
 
     console.log('\n— load —');
     w = world({ aiPerHour: 2 }); w.host.on('#batcave');

@@ -98,6 +98,7 @@ class Host {
         this.o = { ...DEF, ...opts };
         this.rooms = new Map();          // chanKey -> state
         this.aiCalls = [];               // timestamps, across all rooms
+        this.punished = new Map();       // nick -> when the bot last punished them
     }
 
     _key(chan) { return String(chan || '').toLowerCase(); }
@@ -223,7 +224,12 @@ class Host {
         if (quiet) return;
 
         // 1. people who just arrived (mostly the ones we invited)
-        s.arrivals = (s.arrivals || []).filter((a) => t - a.at <= this.o.arrivalWithin);
+        // Only people still here and not just punished: it welcomed
+        // "delhinaughtyfem" seven seconds after she had been de-voiced and left.
+        const here = new Set((this.d.present ? this.d.present(chan) : []).map((n) => n.toLowerCase()));
+        s.arrivals = (s.arrivals || []).filter((a) => t - a.at <= this.o.arrivalWithin
+            && (!this.d.present || here.has(a.nick.toLowerCase()))
+            && !(this.punished.get(a.nick.toLowerCase()) > t - 30 * MIN));
         if (s.arrivals.length && t - s.lastGreet >= this.o.greetGap) {
             const names = [...new Set(s.arrivals.map((a) => a.nick))].slice(0, 3);
             s.arrivals = [];
@@ -266,7 +272,8 @@ class Host {
         // 4. a SILENT room with people in it: start a conversation between two
         //    of them. This is what turns a room of strangers into a room.
         const silentFor = last ? t - last : Infinity;
-        const present = (this.d.present ? this.d.present(chan) : []).filter((n) => !this.d.isOurs(n));
+        const present = (this.d.present ? this.d.present(chan) : []).filter((n) => !this.d.isOurs(n)
+            && !(this.punished.get(n.toLowerCase()) > t - 30 * MIN));
         if (silentFor >= this.o.openerSilence && present.length >= 2) {
             const shuffled = present.slice().sort(() => this._rnd() - 0.5);
             this._icebreak(s, shuffled.slice(0, 2), recent);
@@ -284,6 +291,11 @@ class Host {
         this.d.log('HOST', sent.length
             ? `${s.chan}: invited ${sent.length} — ${sent.map((r) => r.target).join(', ')}`
             : `${s.chan}: nobody eligible to invite this round`);
+    }
+
+    /** The bot just punished someone: never welcome or pair them for a while. */
+    onPunished(nick) {
+        if (nick) this.punished.set(String(nick).toLowerCase(), this._now());
     }
 
     /** Someone joined a hosted room. */

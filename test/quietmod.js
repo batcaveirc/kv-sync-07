@@ -24,7 +24,7 @@ srv.listen(0,'127.0.0.1', async() => {
      IRC_NICK:'Dracula',IRC_CHANNEL:'#batcave',OWNERS:'boss',WHITELIST:'vikram',
      MODERATED_ROOMS:'#batcave',DEVOICE_MINUTES:'1',WARN_LIMIT:'3',
      WARN_LIMIT_REGISTERED:'2',KICK_UNREGISTERED:'off',
-     ATTACKER_NOTICES:'{nick}, you got yourself a timeout. {outcome}',
+     ATTACKER_NOTICES:'{nick} first message {outcome}, {nick} second message {outcome}, {nick} third message {outcome}',
      GROQ_API_KEY:'k',SENTIENT_ON:'off',RAID_GUARD:'off',STRICT_NICKS:'off',AUTO_VOICE:'on'},
    stdio:['ignore','pipe','pipe']});
  let log='';bot.stdout.on('data',d=>{log+=d});bot.stderr.on('data',d=>{log+=d});
@@ -41,8 +41,11 @@ srv.listen(0,'127.0.0.1', async() => {
  check('the action still happens (voice taken)', out.some(l=>/^MODE #batcave -v joker$/.test(l)), out.join(' | '));
  check('the room sees NO reason and no [MOD] line',
    !room().some(l=>/\[MOD\]|abus|profan|strike|Voice back/i.test(l)), room().join(' | '));
- check('the offender gets the owner\'s own words, with the outcome filled in',
-   out.some(l=>/^NOTICE joker :joker, you got yourself a timeout\. Your voice is back in 1m\./.test(l)), out.filter(l=>/NOTICE joker/.test(l)).join(' | '));
+ // The owner separated three messages with commas; ONE must arrive, whole.
+ const toJoker=out.filter(l=>/^NOTICE joker :/.test(l));
+ check('the offender gets ONE of the owner\'s comma-separated messages, outcome filled in',
+   toJoker.length===1 && /^NOTICE joker :joker (first|second|third) message Your voice is back in 1m\.$/.test(toJoker[0]),
+   toJoker.join(' | '));
  check('the mod gets the real reason privately',
    out.some(l=>/^NOTICE boss :.*\[MOD\].*de-voiced.*joker/.test(l)), out.filter(l=>/NOTICE boss/.test(l)).join(' | '));
  // second offence → kick
