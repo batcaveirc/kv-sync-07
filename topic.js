@@ -42,19 +42,22 @@ function istDay(ms = Date.now()) {
 const TOPIC_MAX_BYTES = Math.max(120, Number(process.env.TOPIC_MAX_BYTES) || 300);
 
 /** Today's topic text. The plain date label is kept so a restart can recognise it. */
-function dailyTopic(ms = Date.now(), maxBytes = TOPIC_MAX_BYTES) {
+// opts.nsfw: the room's NSFW switch, shown as a plain "NSFW on/off" so people
+// know — the switch itself never rewrites the topic (owner, 2026-11-29).
+function dailyTopic(ms = Date.now(), maxBytes = TOPIC_MAX_BYTES, opts = {}) {
+    const tag = opts.nsfw === undefined ? '' : `NSFW ${opts.nsfw ? 'on' : 'off'} ✦ `;
     const day = istDay(ms);
     const font = fontOfDay(new Date(ms + IST_MS));
     const theme = DAY_THEMES[day.weekday];
     const q = QUESTIONS[day.index % QUESTIONS.length];
     const f = (t, on) => (on ? style(t, { font, color: null }) : t);
     const build = (titleF, themeF, qF) => `\x02${f('The BatCave', titleF)}\x02 ✦ ${day.label} ✦ `
-        + `${f(theme, themeF)} ✦ ${f(`today's question: ${q}`, qF)} ✦ ,help`;
+        + `${f(theme, themeF)} ✦ ${f(`today's question: ${q}`, qF)} ✦ ${tag},help`;
     for (const [a, b, c] of [[1, 1, 1], [1, 1, 0], [1, 0, 0], [0, 0, 0]]) {
         const t = build(a, b, c);
         if (Buffer.byteLength(t) <= maxBytes) return t;
     }
-    return `\x02The BatCave\x02 ✦ ${day.label} ✦ ${theme} ✦ ,help`;
+    return `\x02The BatCave\x02 ✦ ${day.label} ✦ ${theme} ✦ ${tag},help`;
 }
 
 /** Does this topic already belong to today? */

@@ -1436,7 +1436,7 @@ function dailyTopicTick() {
         topicDoneDay = day.key; topicTriedAt = 0; return;
     }
     topicTriedAt = Date.now();
-    send(`TOPIC ${room} :${dailyTopicLib.dailyTopic()}`);
+    send(`TOPIC ${room} :${dailyTopicLib.dailyTopic(Date.now(), undefined, { nsfw: nsfwRooms.has(chanKey(room)) })}`);
     log('TOPIC', `set today's topic in ${room}.`);
 }
 setInterval(() => { try { dailyTopicTick(); } catch (e) { log('TOPIC', e.message); } }, 5 * 60000).unref?.();
@@ -6350,7 +6350,7 @@ function handleCommand(chan, nick, message) {
             }
             // The main room gets today's daily topic; anywhere else the signpost.
             send(`TOPIC ${room} :${chanKey(room) === chanKey(config.channels[0] || '')
-                ? dailyTopicLib.dailyTopic() : desiredTopic(room)}`);
+                ? dailyTopicLib.dailyTopic(Date.now(), undefined, { nsfw: nsfwRooms.has(chanKey(room)) }) : desiredTopic(room)}`);
             topicSet.add(chanKey(room));
             reply(`Topic set on ${room}. If it snaps back, the channel has TOPICLOCK `
                 + 'and ChanServ has to make the change: /msg ChanServ TOPIC ' + room + ' <text>');
