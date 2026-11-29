@@ -184,6 +184,11 @@ jobs:
           # from enter.pollinations.ai is set here. (OpenRouter retired 2026-10-08.)
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           POLLINATIONS_MODEL: ${{ secrets.POLLINATIONS_MODEL || 'openai' }}
+          # Uncensored models for !!nsfw rooms only (adultai.js): Venice, then
+          # OpenRouter, then Pollinations' uncensored model. Organization or repo
+          # secrets both work. Models have defaults in code — no extra secrets.
+          VENICE_API_KEY: ${{ secrets.VENICE_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Per-person AI allowance; the owner is exempt. Over it: one joke, then quiet.
           AI_USER_PER_10M: ${{ secrets.AI_USER_PER_10M || '5' }}
           AI_USER_PER_DAY: ${{ secrets.AI_USER_PER_DAY || '25' }}

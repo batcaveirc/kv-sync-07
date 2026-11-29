@@ -23,6 +23,13 @@ const { AiQuota, overuseLine } = require('./aiquota');
 const { Host } = require('./host');
 const { style: styleLine } = require('./style');
 const dailyTopicLib = require('./topic');
+const adultAi = require('./adultai');
+{
+    const on = adultAi.configured();
+    console.log(on.length
+        ? `[AI] Adult rooms use: ${on.join(' → ')}, then the ordinary pool.`
+        : '[AI] Adult rooms: no VENICE/OPENROUTER/POLLINATIONS key — they use the ordinary (filtered) pool.');
+}
 // Per-person AI allowance; the owner is exempt. One person asking question
 // after question can empty the shared daily budget that moderation also uses.
 const aiQuota = new AiQuota({
@@ -5443,10 +5450,20 @@ async function getAIResponse(prompt, who, chan) {
         || prompt;
     messages.push({ role: 'user', content: `${who}: ${askText}` });
     try {
-        const ask = () => groqChat({
+        const body = {
             // 120 cut replies mid-thought; 256 lets a real answer finish.
             model: config.groqModel, temperature: 0.95, max_tokens: 256, messages,
-        });
+        };
+        // Adult rooms go to the uncensored providers first (adultai.js) —
+        // Groq/Gemini refuse explicit chat. If none is configured or all fail,
+        // the ordinary pool answers as before.
+        const ask = async () => {
+            if (nsfwRooms.has(chanKey(chan || ''))) {
+                try { return await adultAi.adultChat(body, { log }); }
+                catch (e) { if (!e.none) log('AI', `${e.message} — using the ordinary pool`); }
+            }
+            return groqChat(body);
+        };
         const shape = (d) => {
             const c = d?.choices?.[0] || {};
             return finalizeReply(c.message?.content || '', c.finish_reason);

@@ -1,0 +1,92 @@
+'use strict';
+// AI for rooms the owner switched to adult mode (!!nsfw on).
+//
+// Groq and Gemini have content filters that refuse explicit chat whatever the
+// prompt says. These three serve uncensored models, tried in order; each is
+// skipped when its key is not set, and benched for a while when it fails, the
+// same way the ordinary providers are. Everywhere else the bot keeps using the
+// ordinary pool — these models are weaker at normal chat.
+//
+// The prompt still carries the one hard limit (no minors); every one of these
+// providers forbids it in its terms too.
+
+const PROVIDERS = [
+    {
+        name: 'venice',
+        url: 'https://api.venice.ai/api/v1/chat/completions',
+        key: () => process.env.VENICE_API_KEY,
+        model: () => process.env.VENICE_MODEL || 'venice-uncensored-1-2',
+        // Venice adds its own system prompt unless told not to.
+        extra: { venice_parameters: { include_venice_system_prompt: false } },
+    },
+    {
+        name: 'openrouter',
+        url: 'https://openrouter.ai/api/v1/chat/completions',
+        key: () => process.env.OPENROUTER_API_KEY,
+        model: () => process.env.OPENROUTER_MODEL || 'cognitivecomputations/dolphin-mistral-24b-venice-edition',
+        headers: { 'X-Title': 'BatCave' },
+    },
+    {
+        name: 'pollinations-adult',
+        url: 'https://gen.pollinations.ai/v1/chat/completions',
+        key: () => process.env.POLLINATIONS_API_KEY,
+        model: () => process.env.POLLINATIONS_ADULT_MODEL || 'community/tomdacatto/Qwen3.8-27B-Uncensored',
+    },
+];
+
+const bench = new Map();                     // name -> until (ms)
+function benchMs(status) {
+    if (status === 401 || status === 403 || status === 402) return 6 * 3600000;   // key / credit problem
+    if (status === 429) return 10 * 60000;
+    return 3 * 60000;
+}
+
+/** Which adult providers have a key at all (for !!aicheck and the startup log). */
+function configured() { return PROVIDERS.filter((p) => p.key()).map((p) => p.name); }
+
+/**
+ * One chat completion from the first adult provider that answers.
+ * @param {{messages:object[], temperature?:number, max_tokens?:number}} body
+ * @param {{fetch?:Function, log?:Function, now?:Function}} deps
+ * @returns {Promise<object>} an OpenAI-shaped response
+ */
+async function adultChat(body, deps = {}) {
+    const f = deps.fetch || fetch;
+    const log = deps.log || (() => {});
+    const now = deps.now ? deps.now() : Date.now();
+    const tried = [];
+    for (const p of PROVIDERS) {
+        const key = p.key();
+        if (!key || (bench.get(p.name) || 0) > now) continue;
+        tried.push(p.name);
+        try {
+            const res = await f(p.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(p.headers || {}) },
+                body: JSON.stringify({
+                    model: p.model(),
+                    messages: body.messages,
+                    temperature: body.temperature ?? 0.9,
+                    max_tokens: Math.max(body.max_tokens || 0, 300),
+                    ...(p.extra || {}),
+                }),
+            });
+            if (!res.ok) {
+                bench.set(p.name, now + benchMs(res.status));
+                log('AI', `adult ${p.name} HTTP ${res.status} — benched`);
+                continue;
+            }
+            const data = await res.json();
+            if (data?.choices?.[0]?.message?.content) { data._provider = p.name; return data; }
+            log('AI', `adult ${p.name} returned nothing`);
+        } catch (e) {
+            bench.set(p.name, now + benchMs(0));
+            log('AI', `adult ${p.name} failed: ${e.message}`);
+        }
+    }
+    const err = new Error(tried.length ? `no adult provider answered (${tried.join(', ')})` : 'no adult provider configured');
+    err.none = !tried.length;
+    throw err;
+}
+
+module.exports = { adultChat, configured, PROVIDERS, _bench: bench };
