@@ -89,4 +89,32 @@ async function adultChat(body, deps = {}) {
     throw err;
 }
 
-module.exports = { adultChat, configured, PROVIDERS, _bench: bench };
+/**
+ * !!aicheck: ask EACH adult provider on its own, so a missing key, no credit
+ * (402) or a dead model shows its real status instead of being hidden by the
+ * next one answering. Never prints the key.
+ */
+async function probeEach(deps = {}) {
+    const f = deps.fetch || fetch;
+    const out = [];
+    for (const p of PROVIDERS) {
+        const key = p.key();
+        if (!key) { out.push(`${p.name}(no key)`); continue; }
+        const t = Date.now();
+        try {
+            const res = await f(p.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(p.headers || {}) },
+                body: JSON.stringify({ model: p.model(), max_tokens: 300, temperature: 0,
+                    messages: [{ role: 'user', content: 'reply with one word: ok' }], ...(p.extra || {}) }),
+            });
+            const j = res.ok ? await res.json() : null;
+            const a = (j?.choices?.[0]?.message?.content || '').trim();
+            out.push(`${p.name}(${p.model()}) ${res.ok ? (a ? `OK ${Date.now() - t}ms` : 'empty') : 'HTTP ' + res.status
+                + (res.status === 402 ? ' — no credit' : res.status === 401 ? ' — key rejected' : '')}`);
+        } catch (e) { out.push(`${p.name} ${String(e.message || e).slice(0, 40)}`); }
+    }
+    return out;
+}
+
+module.exports = { adultChat, configured, probeEach, PROVIDERS, _bench: bench };

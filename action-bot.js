@@ -6605,7 +6605,7 @@ function handleCommand(chan, nick, message) {
             // real status — internal plumbing a regular op has no business seeing,
             // and the owner asked that only they run it.
             if (!isOwner(nick)) { reply('Access denied — owner only.'); break; }
-            if (!config.groqKey && !config.geminiKey && !config.pollinationsKey) { reply( 'No AI key configured — word filter only.'); break; }
+            if (!config.groqKey && !config.geminiKey && !config.pollinationsKey && !adultAi.configured().length) { reply( 'No AI key configured — word filter only.'); break; }
             reply( 'Probing each AI provider directly…');
             (async () => {
                 const probe = [{ role: 'user', content: 'reply with one word: ok' }];
@@ -6663,6 +6663,8 @@ function handleCommand(chan, nick, message) {
                         out.push(`Pollinations ${a ? `OK ${Date.now() - t}ms` : 'empty'}`);
                     } catch (e) { out.push(`Pollinations ${String(e.message || e).slice(0, 45)}`); }
                 } else out.push('Pollinations(no key)');
+                // The uncensored providers used in !!nsfw rooms, each on its own.
+                try { out.push(...(await adultAi.probeEach()).map((x) => `adult:${x}`)); } catch (e) { /* best-effort */ }
                 const nowB = Date.now();
                 const benched = [...providerBench].filter(([, u]) => u > nowB)
                     .map(([n, u]) => `${n} ${Math.ceil((u - nowB) / 60000)}m`);
