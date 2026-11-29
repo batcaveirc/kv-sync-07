@@ -258,7 +258,7 @@ class Host {
             const answered = this._humanLines(chan, t - g.at)
                 .some((e) => e.at > g.at && e.nick.toLowerCase() !== g.nick.toLowerCase());
             s.greetFor = null;
-            if (!answered) {
+            if (!answered && this._stillHere(chan, [g.nick])) {
                 s.lastGreet = t;
                 s.greeted += 1;
                 this.d.say(chan, fill(pick(GREETINGS, () => this._rnd()), { n: g.nick }));
@@ -273,7 +273,9 @@ class Host {
         // 3. a lull after a real conversation: pair two who were just talking
         const recent = this._humanLines(chan, this.o.lullWindow);
         const last = recent.length ? recent[recent.length - 1].at : 0;
-        const talkers = [...new Set(recent.map((e) => e.nick))];
+        const hereNow = this._hereSet(chan);
+        const talkers = [...new Set(recent.map((e) => e.nick))]
+            .filter((n) => !this.d.present || hereNow.has(n.toLowerCase()));
         if (talkers.length >= 2 && last && t - last >= this.o.lullAfter) {
             this._icebreak(s, talkers.slice(-2), recent);
             return;
@@ -324,6 +326,32 @@ class Host {
         return true;
     }
 
+    /** Lowercased nicks in the room right now. */
+    _hereSet(chan) {
+        return new Set((this.d.present ? this.d.present(chan) : []).map((n) => n.toLowerCase()));
+    }
+
+    /**
+     * Does this line name somebody who has LEFT? The AI reads recent chat and
+     * will happily address whoever spoke in it — "prachi28, are you guys
+     * planning a karaoke session?" fifteen minutes after she was gone.
+     */
+    _namesAbsent(chan, line) {
+        if (!this.d.present) return false;
+        const here = this._hereSet(chan);
+        const known = new Set(this._humanLines(chan, 60 * MIN).map((e) => e.nick.toLowerCase()));
+        for (const a of this.rooms.get(this._key(chan))?.arrivals || []) known.add(a.nick.toLowerCase());
+        const words = String(line).toLowerCase().split(/[^a-z0-9_\-\[\]{}^|`]+/).filter(Boolean);
+        return words.some((w) => known.has(w) && !here.has(w));
+    }
+
+    /** Everyone named must still be here when the line is finally sent. */
+    _stillHere(chan, names) {
+        if (!this.d.present) return true;
+        const here = this._hereSet(chan);
+        return names.filter(Boolean).every((n) => here.has(n.toLowerCase()));
+    }
+
     _dontRepeat() {
         const r = this.lines.recent();
         return r.length ? `\nDo NOT ask anything like these, already asked: ${r.join(' | ')}` : '';
@@ -346,12 +374,22 @@ class Host {
         Promise.resolve(this.d.ai(prompt))
             .then((line) => {
                 const first = who.split(/,| and /)[0].trim();
-                const ok = line && line.includes(first) && (!other || line.includes(other)) && line.length <= 240;
+                const ok = line && line.includes(first) && (!other || line.includes(other)) && line.length <= 240
+                    && !this._namesAbsent(s.chan, line);
                 if (ok) this.lines.noteAi(line);
-                this.d.say(s.chan, ok ? line : canned());
+                this._sayIfHere(s, who.split(/, | and /).concat(other ? [other] : []), ok ? line : canned());
             })
-            .catch(() => this.d.say(s.chan, canned()))
+            .catch(() => this._sayIfHere(s, who.split(/, | and /).concat(other ? [other] : []), canned()))
             .finally(() => { s.busy = false; });
+    }
+
+    /** Say it only if everyone it names is still in the room. */
+    _sayIfHere(s, names, line) {
+        if (!this._stillHere(s.chan, names)) {
+            this.d.log('HOST', `${s.chan}: dropped a line — ${names.join(', ')} no longer all here`);
+            return;
+        }
+        this.d.say(s.chan, line);
     }
 
     _icebreak(s, pair, recent) {
@@ -373,11 +411,12 @@ class Host {
         s.busy = true;
         Promise.resolve(this.d.ai(prompt))
             .then((line) => {
-                const ok = line && line.includes(a) && line.includes(b) && line.length <= 240;
+                const ok = line && line.includes(a) && line.includes(b) && line.length <= 240
+                    && !this._namesAbsent(s.chan, line);
                 if (ok) this.lines.noteAi(line);
-                this.d.say(s.chan, ok ? line : canned());
+                this._sayIfHere(s, [a, b], ok ? line : canned());
             })
-            .catch(() => this.d.say(s.chan, canned()))
+            .catch(() => this._sayIfHere(s, [a, b], canned()))
             .finally(() => { s.busy = false; });
     }
 }

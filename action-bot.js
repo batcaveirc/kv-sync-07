@@ -1310,7 +1310,14 @@ const host = new Host({
     aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 10,
     inviteBatch: Number(process.env.HOST_INVITE_BATCH) || 15,
 });
-for (const r of String(process.env.HOST_ROOMS || '').split(',').map((x) => x.trim()).filter(Boolean)) host.on(r);
+// On from the moment it logs in (owner, 2026-11-29: "host modes should be
+// automatically on when the bots first log in"), in the main room. HOST_ROOMS
+// names other rooms, or "off" keeps it off until !!host on.
+const HOST_ROOMS_RAW = String(process.env.HOST_ROOMS || '').trim();
+const HOST_START = /^(off|none|0|no)$/i.test(HOST_ROOMS_RAW) ? []
+    : (HOST_ROOMS_RAW ? HOST_ROOMS_RAW.split(',').map((x) => x.trim()).filter(Boolean) : [config.channels[0]].filter(Boolean));
+for (const r of HOST_START) host.on(r);
+if (HOST_START.length) log('HOST', `host mode on at login in ${HOST_START.join(', ')}`);
 setInterval(() => { if (ready) host.tick(); }, 60000).unref?.();
 fun.enabled = onOff(process.env.FUN_ON || 'on');
 // Master moderation switch, independent of the game.

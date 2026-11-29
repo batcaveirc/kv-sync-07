@@ -17,7 +17,8 @@ function world(opts = {}) {
         canInvite: () => true,
         invite: (n) => { const r = Array.from({ length: n }, (_, i) => ({ target: `p${w.invites.length + i}`, chan: '#src' })); w.invites.push(...r); return r; },
         ai: (p) => { w.aiCalls++; return Promise.resolve(w.aiReply); },
-        present: () => w.present || [],
+        // Unless a test says who is here, everyone who spoke is still here.
+        present: () => w.present || [...new Set(w.lines.map((e) => e.nick))],
         aiOk: () => true,
     }, opts);
     w.talk = (nick, msg, ago = 0) => { w.lines.push({ at: w.t - ago, nick, msg }); w.host.onLine('#batcave', nick, msg); };
@@ -154,6 +155,24 @@ function world(opts = {}) {
     w.host.onJoin('#batcave', 'troll'); w.host.onPunished('troll');
     await w.tick();
     c('somebody the bot just punished is not welcomed or paired', !w.said.some((l) => /troll/.test(l)), JSON.stringify(w.said));
+
+
+    console.log('\n— never name somebody who has left —');
+    w = world(); w.host.on('#batcave'); w.present = ['megha', 'pinto'];
+    w.talk('megha', 'x', 8 * MIN); w.talk('pinto', 'y', 7 * MIN); w.talk('prachi28', 'hi', 9 * MIN);
+    w.aiReply = 'megha, pinto — and prachi28, are you guys planning a karaoke night?';
+    await w.tick();
+    c('an AI line naming someone who left is replaced', w.said.length === 1 && !/prachi28/.test(w.said[0]), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave'); w.present = ['pinto', 'rahul'];
+    w.talk('prachi28', 'x', 8 * MIN); w.talk('pinto', 'y', 7 * MIN);
+    await w.tick();
+    c('a lull icebreaker never pairs someone who left', !w.said.some((l) => /prachi28/.test(l)), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave'); w.present = ['riya', 'megha'];
+    w.host.onJoin('#batcave', 'riya');
+    let release; w.host.d.ai = () => new Promise((r) => { release = r; });
+    w.host.tick(); w.present = ['megha'];            // she leaves while the AI is writing
+    release('hey riya! megha, ask her where she is from'); await new Promise((r) => setImmediate(r));
+    c('a welcome is dropped if they left while it was being written', w.said.length === 0, JSON.stringify(w.said));
 
     console.log('\n— load —');
     w = world({ aiPerHour: 2 }); w.host.on('#batcave');

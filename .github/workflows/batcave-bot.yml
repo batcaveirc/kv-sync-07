@@ -422,7 +422,7 @@ jobs:
           RECRUIT_TARGET: ${{ secrets.RECRUIT_TARGET || 'feminine' }}
           RECRUIT_REASK_DAYS: ${{ secrets.RECRUIT_REASK_DAYS || '21' }}
           RECRUIT_ON: ${{ secrets.RECRUIT_ON || 'off' }}
-          # !!host — rooms to host from startup (blank: off until !!host on), and
+          # !!host — rooms to host from login (blank: the main room; "off": none), and
           # what the room sees when someone is punished: 'roast' (default, the
           # reason goes privately to mods) or 'reasons' (the old [MOD] lines).
           HOST_ROOMS: ${{ secrets.HOST_ROOMS || '' }}
