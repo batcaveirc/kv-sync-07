@@ -104,7 +104,8 @@ class Lines {
         const fresh = QUESTIONS.filter((q) => !this.usedQ.includes(q));
         const q = pick(fresh.length ? fresh : QUESTIONS, this.rnd);
         this.usedQ.push(q);
-        if (this.usedQ.length > 30) this.usedQ.shift();
+        // Every question is used once before any comes round again.
+        if (this.usedQ.length > QUESTIONS.length - 1) this.usedQ.shift();
         return q;
     }
 

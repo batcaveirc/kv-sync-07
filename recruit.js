@@ -258,7 +258,11 @@ function nickTokens(nick) {
 //
 // A teen age binds tightly enough to need no trailing boundary: "f16delhi"
 // cannot be read as anything but a sixteen-year-old in Delhi.
-const UNDERAGE_TEEN = /(^|[^a-z0-9])((f|m)\s?1[0-7]|1[0-7]\s?(f|m|yo|yrs?|y)|age\s?1[0-7])/i;
+// The age-then-letter form also has to match when the age is GLUED to a name:
+// "nitika13f" was invited by !!host on 2026-11-29 because the leading boundary
+// demanded a non-letter before "13". The trailing side keeps a boundary so
+// "17mumbai"-style numbers are not read as ages.
+const UNDERAGE_TEEN = /(^|[^a-z0-9])((f|m)[\s_-]?1[0-7]([^0-9]|$)|1[0-7][\s_-]?(f|m|yo|yrs?|y)|age[\s_-]?1[0-7])|[a-z]1[0-7][\s_-]?(f|m|yo|yrs?)([^a-z]|$)/i;
 // A single digit is genuinely ambiguous — "m4rk" is a name — so that form
 // still needs the boundary. The asymmetry is deliberate: a false positive
 // here costs one invitation nobody sends, and a false negative invites a
