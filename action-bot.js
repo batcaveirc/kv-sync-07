@@ -1307,7 +1307,7 @@ const host = new Host({
     aiOk: () => aiRateOk(),
 }, {
     roomTarget: Number(process.env.HOST_ROOM_TARGET) || 25,
-    aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 6,
+    aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 10,
     inviteBatch: Number(process.env.HOST_INVITE_BATCH) || 15,
 });
 for (const r of String(process.env.HOST_ROOMS || '').split(',').map((x) => x.trim()).filter(Boolean)) host.on(r);

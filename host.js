@@ -23,6 +23,8 @@
 //   - any of our bots spoke in the last few minutes (no two hosts talking over
 //     each other, no bot answering a bot)
 
+const { Lines } = require('./hostlines');
+
 const MIN = 60000;
 const DEF = Object.freeze({
     flowWindow: 4 * MIN,       // "is it flowing?" looks this far back
@@ -41,7 +43,7 @@ const DEF = Object.freeze({
     inviteGapMax: 12 * MIN,
     inviteBatch: 15,           // owner: "at least 15 ppl"; the send queue paces them
     roomTarget: 25,            // stop inviting at this many humans present
-    aiPerHour: 6,
+    aiPerHour: 10,
     // Back seat: this many people with this many lines in the window means the
     // room is carrying itself — no greetings, icebreakers, invites, anything.
     seatWindow: 10 * MIN,
@@ -99,6 +101,7 @@ class Host {
         this.rooms = new Map();          // chanKey -> state
         this.aiCalls = [];               // timestamps, across all rooms
         this.punished = new Map();       // nick -> when the bot last punished them
+        this.lines = new Lines(() => this._rnd());
     }
 
     _key(chan) { return String(chan || '').toLowerCase(); }
@@ -237,7 +240,14 @@ class Host {
             s.greeted += names.length;
             const who = names.length === 1 ? names[0]
                 : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-            this.d.say(chan, fill(pick(WELCOMES, () => this._rnd()), { n: who }));
+            // Hand them to somebody already here — whoever spoke most recently,
+            // else anyone present who is not one of the newcomers.
+            const newSet = new Set(names.map((n) => n.toLowerCase()));
+            const spoke = this._humanLines(chan, 30 * MIN).map((e) => e.nick).reverse();
+            const pool = [...spoke, ...(this.d.present ? this.d.present(chan) : [])]
+                .filter((n) => !newSet.has(n.toLowerCase()) && !this.d.isOurs(n)
+                    && !(this.punished.get(n.toLowerCase()) > t - 30 * MIN));
+            this._welcome(s, who, pool[0] || '', this._humanLines(chan, this.o.lullWindow));
             return;
         }
 
@@ -314,25 +324,57 @@ class Host {
         return true;
     }
 
+    _dontRepeat() {
+        const r = this.lines.recent();
+        return r.length ? `\nDo NOT ask anything like these, already asked: ${r.join(' | ')}` : '';
+    }
+
+    /** A newcomer: greet them like a person would, then hand them to someone. */
+    _welcome(s, who, other, recent) {
+        const canned = () => this.lines.welcome(who, other);
+        if (!this.d.ai || !this._aiAllowed()) { this.d.say(s.chan, canned()); return; }
+        const talk = recent.slice(-6).map((e) => `${e.nick}: ${String(e.msg).slice(0, 140)}`).join('\n');
+        const prompt = `${who} just walked into the room.`
+            + (other ? ` ${other} is here too.` : ' Nobody else is talking right now.')
+            + (talk ? ` Recent lines:\n${talk}\n\n` : '\n\n')
+            + `Write ONE warm, casual line the way a friendly regular would — not a host, not a bot. `
+            + `Greet ${who} by name`
+            + (other ? ` and get them talking with ${other} (name both): a fresh, personal question for the two `
+                + 'of them, or a hook from the recent chat.' : ', and ask them something fresh and personal.')
+            + ' Under 25 words. No explanation.' + this._dontRepeat();
+        s.busy = true;
+        Promise.resolve(this.d.ai(prompt))
+            .then((line) => {
+                const first = who.split(/,| and /)[0].trim();
+                const ok = line && line.includes(first) && (!other || line.includes(other)) && line.length <= 240;
+                if (ok) this.lines.noteAi(line);
+                this.d.say(s.chan, ok ? line : canned());
+            })
+            .catch(() => this.d.say(s.chan, canned()))
+            .finally(() => { s.busy = false; });
+    }
+
     _icebreak(s, pair, recent) {
         const t = this._now();
         s.lastIce = t;
         s.ice.push(t);
         s.icebreakers += 1;
         const [a, b] = pair;
-        const canned = () => fill(pick(ICEBREAKERS, () => this._rnd()), { a, b });
+        const canned = () => this.lines.pair(a, b);
         if (!this.d.ai || !this._aiAllowed()) { this.d.say(s.chan, canned()); return; }
         const talk = recent.slice(-8).map((e) => `${e.nick}: ${String(e.msg).slice(0, 140)}`).join('\n');
         const prompt = `${talk ? 'The room went quiet' : 'The room is silent'}. ${a} and ${b} are both here. `
             + (talk ? `Recent lines:\n${talk}\n\n` : 'Nobody has said anything yet.\n\n')
             + ``
-            + `Say ONE short, casual line that gets ${a} and ${b} talking to EACH OTHER — a light question `
-            + 'or a playful observation connecting something either of them said. Name both of them. '
-            + 'Under 20 words. No greeting, no explanation.';
+            + `Say ONE short, casual line, like a friendly regular would, that gets ${a} and ${b} talking `
+            + 'to EACH OTHER — a fresh, specific question or a playful observation (use something either '
+            + 'said if you can). Name both of them. Under 22 words. No greeting, no explanation.'
+            + this._dontRepeat();
         s.busy = true;
         Promise.resolve(this.d.ai(prompt))
             .then((line) => {
-                const ok = line && line.includes(a) && line.includes(b);
+                const ok = line && line.includes(a) && line.includes(b) && line.length <= 240;
+                if (ok) this.lines.noteAi(line);
                 this.d.say(s.chan, ok ? line : canned());
             })
             .catch(() => this.d.say(s.chan, canned()))
