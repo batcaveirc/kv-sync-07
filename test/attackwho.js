@@ -35,7 +35,9 @@ srv.listen(0,'127.0.0.1', async() => {
  const has=(re)=>out.some(l=>re.test(l));
  out.length=0;
  sock.write(':troll!t@9.9.9.1 PRIVMSG #batcave :riya you are such a bitch\r\n');
- await wait(2000);
+ // The +o sits behind the de-voice and two notices in the paced queue; under a
+ // parallel test run 2s was occasionally not enough.
+ await wait(4000);
  check('trusted regular attacked: attacker de-voiced', has(/^MODE #batcave -v troll$/), out.join(' | '));
  check('for 30 minutes (told privately)', has(/^NOTICE troll :.*voice is back in 30m/i) || has(/^NOTICE troll :.*30m/), out.filter(l=>/NOTICE troll/.test(l)).join(' | '));
  check('and the regular gets ops', has(/^MODE #batcave \+o riya$/), out.filter(l=>/MODE/.test(l)).join(' | '));

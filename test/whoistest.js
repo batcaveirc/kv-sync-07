@@ -5,8 +5,11 @@ let PORT = 0;   /* the OS assigns one on listen — see below */ const out=[]; l
 const say=(l)=>{ if(sock) sock.write(l+'\r\n'); };
 const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
 let f=0; const c=(n,ok,d='')=>{if(!ok)f++;console.log(`  [${ok?'PASS':'FAIL'}] ${n}${!ok&&d?' — '+d:''}`);};
-const said=(re)=>out.filter(l=>l.startsWith('PRIVMSG #batcave')).some(l=>re.test(l));
-const lastSaid=()=>out.filter(l=>l.startsWith('PRIVMSG #batcave')).slice(-1)[0]||'(nothing)';
+// CHANGED ON PURPOSE 2026-11-29 (owner): a who-is card (role, account, HOST,
+// strikes) goes to the mod who asked, privately — in the room it was a host
+// leak and a bot giveaway. So the answer is looked for in the NOTICE.
+const said=(re)=>out.filter(l=>l.startsWith('NOTICE Vikram')).some(l=>re.test(l));
+const lastSaid=()=>out.filter(l=>l.startsWith('NOTICE Vikram')).slice(-1)[0]||'(nothing)';
 
 const srv=net.createServer((s)=>{ sock=s; s.on('error',()=>{});
   s.on('data',(d)=>{ for(const l of String(d).split('\r\n')) { if(!l) continue; out.push(l);
@@ -91,3 +94,4 @@ srv.listen(0,'127.0.0.1', async () => {
   console.log(f?`\n${f} FAILED`:'\nALL PASS');
   process.exit(f?1:0);
 });
+

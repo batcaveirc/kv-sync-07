@@ -220,6 +220,14 @@ const clapback = new (require('./clapback').Clapback)();
 // --- State (in-memory; resets each restart — fine for an ephemeral host) ---
 let socket = null;
 let currentNick = config.nick;
+/** Is this nick us? Our CURRENT nick, not just the one we connected with: the
+ *  bot renames itself every ~90 min, and checks against config.nick alone
+ *  stopped recognising itself — a rejoin under "Vesper37" never asked
+ *  ChanServ for ops (owner, 2026-11-29: "Vesper37 didnt get op"). */
+function isMe(n) {
+    const k = String(n || '').toLowerCase();
+    return Boolean(k) && (k === String(currentNick || '').toLowerCase() || k === String(config.nick || '').toLowerCase());
+}
 // The name we MEAN to be wearing, which is not always the name we have.
 //
 // Everything used to compare currentNick against config.nick, so any
@@ -1290,6 +1298,22 @@ const recruiter = new Recruiter(bot, {
     // recruiter was treating them as four separate people to invite.
     altsOf: (n) => altsOf(n),
 });
+// ── Op watchdog ──────────────────────────────────────────────────────────────
+// In one of our rooms without ops (ChanServ's auto-op lost the race with
+// IDENTIFY, a netsplit, a deop): ask again every 2 minutes until we have them.
+// The JOIN-time request alone missed after a nick rotation.
+setInterval(() => {
+    if (!ready) return;
+    for (const c of config.channels) {
+        const k = chanKey(c);
+        const inIt = [...(members.get(k) || [])].some((m) => isMe(m));
+        if (inIt && !opped.has(k)) {
+            log('MOD', `In ${c} without ops — asking ChanServ.`);
+            send(`PRIVMSG ChanServ :OP ${c} ${currentNick}`);
+        }
+    }
+}, 2 * 60000).unref?.();
+
 // ── The daily topic (topic.js) ─────────────────────────────────────────────
 // Once a day, after DAILY_TOPIC_HOUR IST, in the main room only. Never when the
 // topic is already today's (a restart), never over a topic a person set today,
@@ -1333,8 +1357,7 @@ const host = new Host({
     log: (tag, m) => log(tag, m),
     // Styled (font of the day, a colour, names in bold) unless STYLE_LINES=off.
     say: (c, line) => {
-        const names = [...(members.get(chanKey(c)) || [])];
-        say(c, STYLE_LINES ? styleLine(line, { names }) : line);
+        chatSay(c, line);
         rememberSaid2(c, currentNick, line);
     },
     lines: (c) => recentSaid.get(chanKey(c)) || [],
@@ -1763,6 +1786,25 @@ function isOurOwnWords(msg) {
 }
 
 function say(chan, msg) { rememberSaid(msg); chunk(msg).forEach((c) => send(`PRIVMSG ${chan} :${c}`)); }
+
+/**
+ * Conversation, in the owner's style: font of the day, a colour, names bold
+ * (owner: "Vesper37 ... dont change colour or font like upir86"). Only for
+ * things said as a person — AI replies, host lines, unprompted lines, roasts.
+ * Game, moderation and command output stays plain and readable.
+ */
+function chatSay(chan, msg) {
+    let out = msg;
+    try {
+        if (STYLE_LINES && homeChannels.has(chanKey(chan)) && !/[\x02\x03\x1d\x1f]/.test(msg)) {
+            out = styleLine(msg, { names: [...(members.get(chanKey(chan)) || [])] });
+        }
+    } catch (e) { out = msg; }
+    // Remember the PLAIN words: the repeat check compares letters, and a line
+    // remembered in a fancy font never matched, so repeats slipped through.
+    rememberSaid(msg);
+    chunk(out).forEach((c) => send(`PRIVMSG ${chan} :${c}`));
+}
 function notice(nick, msg) { chunk(msg).forEach((c) => send(`NOTICE ${nick} :${c}`)); }
 /**
  * A NOTICE somebody is waiting on, ahead of the work it describes.
@@ -1816,7 +1858,7 @@ function isAdmin(nick) { const n = nick.toLowerCase(); return config.owners.incl
  */
 function isUntouchable(nick, chan) {
     const n = nick.toLowerCase();
-    if (n === config.nick.toLowerCase() || isAdmin(nick)) return true;
+    if (isMe(n) || isAdmin(nick)) return true;
     if (chan && isChannelMod(chan, nick)) return true;
     if (PROTECTED_NICKS.has(n)) return true;
     if (handshake.isCandidate(n)) return true;
@@ -1825,7 +1867,7 @@ function isUntouchable(nick, chan) {
 
 function isExempt(nick, chan) {
     const n = nick.toLowerCase();
-    if (n === config.nick.toLowerCase() || isAdmin(nick)) return true;
+    if (isMe(n) || isAdmin(nick)) return true;
     // Channel operators are the moderators — never police them.
     if (chan && isChannelMod(chan, nick)) return true;
     // Services and other people's bots. Policing a bot is not our job, its
@@ -2148,7 +2190,7 @@ function voiceIsSelective(chan) {
 }
 
 function tierOf(chan, nick) {
-    if (isAdmin(nick) || nick.toLowerCase() === config.nick.toLowerCase()) return 'staff';
+    if (isAdmin(nick) || isMe(nick)) return 'staff';
     if (isChannelMod(chan, nick)) return 'mod';
     if (isTrusted(nick)) return 'trusted';
     // A services-granted voice IS the trust signal, once VOP holds the list.
@@ -3544,7 +3586,7 @@ function fireProactive(ctxPrompt, source) {
         if (!line) return;           // if it bombs, we still burned the budget — intentional
         const delay = 2000 + Math.floor(Math.random() * 4000);
         setTimeout(() => {
-            try { say(home, line); log('INFO', `proactive[${source}]: ${line.slice(0, 80)}`); }
+            try { chatSay(home, line); log('INFO', `proactive[${source}]: ${line.slice(0, 80)}`); }
             catch (e) { /* best-effort */ }
         }, delay);
     })();
@@ -4009,7 +4051,7 @@ setInterval(() => {
 function retortBefore(chan, nick, reason, fromAI = false) {
     if (fromAI) return;
     const line = retort.lineFor(nick, reason, tierOf(chan, nick));
-    if (line) say(chan, `${nick}: ${line}`);
+    if (line) chatSay(chan, `${nick}: ${line}`);
 }
 
 function kickUser(chan, nick, reason, fromAI = false) {
@@ -4124,7 +4166,7 @@ function modReport(chan, nick, what, reason) {
 /** A public roast in place of the [MOD] line, if retort.js has one for them. */
 function roastInRoom(chan, nick, reason) {
     const line = retort.lineFor(nick, reason, tierOf(chan, nick));
-    if (line) say(chan, `${nick}: ${line}`);
+    if (line) chatSay(chan, `${nick}: ${line}`);
 }
 
 function verdictNotice(nick, reason, outcome) {
@@ -4240,7 +4282,7 @@ function inProtectMasks(nick) {
 function hopEligible(nick) {
     if (!HOPUP_TO) return false;
     const k = nick.toLowerCase();
-    if (k === config.nick.toLowerCase() || isOneOfOurs(nick)) return false;
+    if (isMe(k) || isOneOfOurs(nick)) return false;
     if (!(accountOf.get(k) || '').trim()) return false;         // must be registered
     if (HOPUP_ALL_REG) return true;
     return isTrusted(nick) || inProtectMasks(nick);
@@ -5561,7 +5603,10 @@ function stageIncoming(nick, why) {
  * @returns {boolean} true when it answered, so the caller stops
  */
 function answerWhoIs(chan, asker, msg) {
-    const name = config.nick.toLowerCase().replace(/[^a-z0-9]/g, '');
+    // A status card about a person (role, account, HOST, strikes) is for the
+    // mods, privately. In the room it was both a bot giveaway and a host leak.
+    if (!(isOwner(asker) || isAdmin(asker) || isChannelMod(chan, asker))) return false;
+    const name = String(currentNick || config.nick).toLowerCase().replace(/[^a-z0-9]/g, '');
     const lower = msg.toLowerCase();
     // Only when WE are the one being asked. Merely containing our name meant a
     // question put to Drusilla was answered by Dracula instead — and answered
@@ -5611,7 +5656,7 @@ function answerWhoIs(chan, asker, msg) {
     if (seenElsewhere.length) bits.push(`heard talking about this room in ${seenElsewhere.join(', ')}`);
     if (ignored.has(k)) bits.push('ignored by me');
 
-    say(chan, `\x0306[who]\x03 \x02${who}\x02 — ${bits.join(' · ')}. 🦇`);
+    notice(asker, `\x0306[who]\x03 \x02${who}\x02 — ${bits.join(' · ')}.`);
     return true;
 }
 
@@ -5627,10 +5672,10 @@ function answerCloning(chan, asker, victim) {
             if (nn.includes(v)) hits.push(n);
         }
     }
-    say(chan, hits.length
+    notice(asker, hits.length
         ? `\x0306[who]\x03 wearing \x02${victim}\x02's name right now: `
-          + `\x02${[...new Set(hits)].join('\x02, \x02')}\x02. 🦇`
-        : `\x0306[who]\x03 nobody here is using \x02${victim}\x02's name at the moment. 🦇`);
+          + `\x02${[...new Set(hits)].join('\x02, \x02')}\x02.`
+        : `\x0306[who]\x03 nobody here is using \x02${victim}\x02's name at the moment.`);
     return true;
 }
 
@@ -5684,7 +5729,7 @@ function channelMods() {
     const seen = new Map();
     for (const c of config.channels) {
         for (const n of members.get(chanKey(c)) || []) {
-            if (isChannelMod(c, n) && n.toLowerCase() !== config.nick.toLowerCase()) {
+            if (isChannelMod(c, n) && !isMe(n)) {
                 seen.set(n.toLowerCase(), n);
             }
         }
@@ -6811,7 +6856,7 @@ function handleCommand(chan, nick, message) {
                 break;
             }
             const present = [...(members.get(chanKey(HOPUP_TO)) || new Set())]
-                .some((m) => m.toLowerCase() === config.nick.toLowerCase());
+                .some((m) => isMe(m));
             reply(`Hop-up \x02ON\x02: registered ${HOPUP_ALL_REG ? 'users' : 'regulars (whitelisted/trusted/protected)'} `
                 + `who join \x02${from}\x02 get a silent invite to \x02${HOPUP_TO}\x02 — most clients then `
                 + `auto-join, so they sit in both. ${hopInvited.size} invited this run.`);
@@ -7492,7 +7537,7 @@ function handleLine(line) {
                 // Enforcement means the name we had just taken belongs to a
                 // registered account. Strike it off, or we will pick it again.
                 const blamed = String(wantedNick).toLowerCase();
-                if (blamed && blamed !== config.nick.toLowerCase()
+                if (blamed && !isMe(blamed)
                     && !unusableNames.has(blamed)) {
                     unusableNames.add(blamed);
                     log('WARN', `${wantedNick} is registered to somebody — dropping it `
@@ -8374,7 +8419,7 @@ function handleLine(line) {
             log('INFO', `${nick} invited ${params[1]} to ${room} — counts as vouched for voice.`);
         }
     }
-    if (command === 'JOIN' && nick.toLowerCase() === config.nick.toLowerCase()) {
+    if (command === 'JOIN' && isMe(nick)) {
         hasJoined = true;
         const c = (tgt || msg).replace(/^:/, '');
         log('OK', `Joined ${c}`);
@@ -8625,7 +8670,7 @@ function handleLine(line) {
         // enforcement, or by taking a suffixed name when its own was held —
         // did not recognise its own kick and never rejoined at all.
         const itsUs = victim.toLowerCase() === String(currentNick).toLowerCase()
-            || victim.toLowerCase() === config.nick.toLowerCase();
+            || isMe(victim);
         if (itsUs) {
             opped.delete(chanKey(tgt));
             members.delete(chanKey(tgt));            // so the watchdog knows we are out
@@ -8754,7 +8799,7 @@ function handleLine(line) {
                     severe: severeWords,
                 });
                 if (hit) {
-                    say(tgt, hit.line);
+                    chatSay(tgt, hit.line);
                     // Owner, 2026-11-29: tighter only when a MOD is attacked; a
                     // whitelisted/trusted regular gets the attacker de-voiced 30m
                     // and ops (timed) to deal with it; anyone else goes through
@@ -8796,10 +8841,10 @@ function handleLine(line) {
             if (isAiEnabled(tgt) && addressedToUs(msg)) {
                 const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
                 const speaker = firstNamed(msg, everyBot);
-                if (!speaker || speaker === config.nick.toLowerCase()) {
+                if (!speaker || isMe(speaker)) {
                     getAIResponse(msg, nick, tgt).then((r) => {
                         if (!r) return;
-                        setTimeout(() => say(tgt, `${nick}: ${r}`),
+                        setTimeout(() => chatSay(tgt, `${nick}: ${r}`),
                                    typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
                     });
                 }
@@ -8868,7 +8913,7 @@ function handleLine(line) {
         if (addressedToUs(msg)) {
             const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
             const speaker = firstNamed(msg, everyBot);
-            if (!speaker || speaker === config.nick.toLowerCase()) {
+            if (!speaker || isMe(speaker)) {
                 const askedAt = recentSaid.get(chanKey(tgt))?.length || 0;
                 getAIResponse(msg, nick, tgt).then((r) => {
                     if (!r) return;
@@ -8879,7 +8924,7 @@ function handleLine(line) {
                     const line = needsName(since, nick) ? `${nick}: ${r}` : r;
                     // And not in 400ms. An instant answer to everything is a tell
                     // no wording can hide.
-                    setTimeout(() => say(tgt, line),
+                    setTimeout(() => chatSay(tgt, line),
                                typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
                 });
             }
