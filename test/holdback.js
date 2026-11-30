@@ -158,6 +158,29 @@ srv.listen(0, '127.0.0.1', async () => {
       !out.some((l) => /-v oldhand/.test(l)) && !/Holding oldhand/.test(log),
       out.filter((l) => /oldhand/.test(l)).join(' | '));
 
+    // Owner 2026-11-30: "you can see the id "cloudy" joined on its own and had
+    // some bad words said to the regular users ... make things so that they dont
+    // get voice in room". An ordinary host, not the guarded range.
+    console.log('\n— an uninvited, unregistered arrival on an ordinary host (cloudy) —');
+    out.length = 0;
+    sock.write(':cloudy!webchat@ab12.cd34.ef56.77.IP JOIN #batcave * :real\r\n');
+    await wait(3000);
+    sock.write(':ChanBot!c@srv MODE #batcave +v cloudy\r\n');
+    await wait(3000);
+    c('the bot does not voice cloudy', !out.some((l) => /^MODE #batcave \+v cloudy/.test(l)),
+      out.filter((l) => /cloudy/.test(l)).join(' | '));
+    c('ChanServ/ChanBot voice is taken back', out.some((l) => /^MODE #batcave -v cloudy/.test(l)),
+      out.filter((l) => /cloudy/.test(l)).join(' | ') || '(voiced)');
+
+    console.log('\n— somebody a regular invited —');
+    out.length = 0;
+    sock.write(':Vikram!v@h INVITE guest7 #batcave\r\n');
+    await wait(500);
+    sock.write(':guest7!webchat@zz.yy.xx.88.IP JOIN #batcave * :real\r\n');
+    await wait(7000);
+    c('an invited guest is voiced', out.some((l) => /^MODE #batcave \+v guest7/.test(l)),
+      out.filter((l) => /guest7/.test(l)).join(' | ') || '(not voiced)');
+
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();
     console.log(f ? `\n${f} FAILED` : '\nALL PASS');

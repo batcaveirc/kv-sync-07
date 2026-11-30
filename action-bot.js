@@ -54,7 +54,7 @@ const media = require('./media');
 const { Away, note: awayNote } = require('./away');
 const away = new Away();
 const mediaLimits = new media.Limiter();
-const { BanList, githubSaver, isPlainMask } = require('./banlist');
+const { BanList, githubSaver, isPlainMask, isRangeMask } = require('./banlist');
 // The ban list kept on GitHub (banlist.js): loaded from the BANLIST variable,
 // saved back through the GitHub API with GH_PAT.
 const banList = new BanList({
@@ -63,6 +63,7 @@ const banList = new BanList({
     log: (t, m) => console.log(`[${t}] ${m}`),
 });
 console.log(`[BANLIST] ${banList.size} entr${banList.size === 1 ? 'y' : 'ies'} loaded from GitHub.`);
+if (banList.droppedRanges.length) console.log(`[BANLIST] dropped ${banList.droppedRanges.length} area-wide ban(s) — not kept on GitHub: ${banList.droppedRanges.slice(0, 20).join(' ')}`);
 {
     const on = adultAi.configured();
     console.log(on.length
@@ -868,7 +869,7 @@ function onGuardedHost(nick) {
 // by itself, which is how both of the owner's examples got voice — deservesVoice()
 // was never consulted, because Dracula was not the one granting it.
 const heldBack = new Map();        // "chan|nick" -> {why, at, times}
-const HOLD_MAX = 2;                // devoices per person per room, per run
+const HOLD_MAX = 4;                // devoices per person per room, per run (ChanServ re-voices on every rejoin)
 // Tell each held newcomer, privately, why they cannot speak. OFF: one notice per
 // arrival does not coalesce, and in a busy room that is the single biggest source
 // of outbound traffic the bot has — measured at a sixty-second backlog from sixty
@@ -889,7 +890,12 @@ let lastHoldTold = 0;        // so the FIRST hold is reported at once, not after
 // Unknown AND uninvited arrivals get no voice in a moderated room. ON: the
 // owner's own layer, and the room it protects is moderated-only by design.
 // "off" restores the previous behaviour of voicing every arrival there.
-const HOLD_UNINVITED = /^(1|true|yes|on)$/i.test(String(process.env.HOLD_UNINVITED || '').trim());
+// Owner 2026-11-30: "watch out for the people that are not registered and that
+// are not invited through bot invite dont give them voice let the mods in the
+// room give them voice" (an uninvited, unregistered "cloudy" was voiced and
+// abused regulars). So ON unless the secret says off; the workflow passes "on"
+// when the secret is unset. An explicitly empty value (the tests) stays off.
+const HOLD_UNINVITED = /^(1|true|yes|on)$/i.test(String(process.env.HOLD_UNINVITED ?? 'on').trim());
 
 // ── Nick rotation ────────────────────────────────────────────────────────────
 //
@@ -7184,7 +7190,9 @@ function handleCommand(chan, nick, message) {
                     mask = uh ? `*!*@${uh.split('@')[1]}` : `${mask}!*@*`;
                 }
                 const added = banList.add(mask, args.slice(2).join(' ') || 'added by hand', nick);
-                reply(added ? `Added ${mask} — saving…` : `${mask} is not a plain ban mask, or is already listed.`);
+                reply(added ? `Added ${mask} — saving…`
+                    : isRangeMask(mask) ? `${mask} covers a whole range of addresses — those are not kept on GitHub. Set it in the channel if you really mean it.`
+                    : `${mask} is not a plain ban mask, or is already listed.`);
                 if (added) banList.flush().then((r) => reply(r.ok ? 'Ban list saved to GitHub.' : `NOT saved: ${r.why}`));
                 break;
             }
@@ -7461,7 +7469,10 @@ function connect() {
         //   multi-prefix   -> NAMES shows all prefixes (@+nick), not just one
         // message-tags (2026-11-30): lets a voice link carry the web chat's audio tag,
         // so it shows as a player in the message. Incoming tags are already parsed.
-        send('CAP REQ :extended-join account-notify multi-prefix server-time message-tags');
+        // invite-notify (2026-11-30): the server tells operators when SOMEBODY ELSE
+        // invites a person, so "invited" counts for voice — not just our own invites.
+        // Probed: the server advertises it (CAP LS, 2026-11-30).
+        send('CAP REQ :extended-join account-notify multi-prefix server-time message-tags invite-notify');
         send(`NICK ${config.nick}`);
         send(`USER ${config.nick} 0 * :${config.realname}`);
         setTimeout(() => { if (!hasJoined) config.channels.forEach((c) => send(`JOIN ${c}`)); }, 5000);
@@ -8320,7 +8331,8 @@ function handleLine(line) {
     }
     if (command === '368' && banImport && chanKey(params[1] || '') === chanKey(banImport.chan)) {
         const job = banImport; banImport = null;
-        const plain = job.masks.filter(isPlainMask);
+        // Area-wide (range) bans stay in the channel: not kept on GitHub (owner 2026-11-30).
+        const plain = job.masks.filter((m) => isPlainMask(m) && !isRangeMask(m));
         const kept = job.masks.length - plain.length;
         let added = 0;
         for (const m of plain) if (banList.add(m, 'imported from the channel', job.by)) added += 1;
@@ -8784,11 +8796,15 @@ function handleLine(line) {
     // Somebody was invited here by a person. That is one of the ordinary reasons
     // to be in this room, and the voice layer counts it — an invitation from a
     // regular is a human vouching, which is exactly what we cannot compute.
-    if (command === 'INVITE' && nick && params[1]) {
-        const room = (params[2] || msg || '').replace(/^:/, '');
+    // ":inviter INVITE <invitee> <#room>" — params[0] is the INVITEE. This read
+    // params[1] (the room) as the person, so nobody anyone invited ever counted
+    // (found 2026-11-30 by test/holdback.js, when the hold was switched on).
+    if (command === 'INVITE' && nick && params[0] && params[1]) {
+        const who = params[0].replace(/^:/, '');
+        const room = params[1].replace(/^:/, '');
         if (isOurChannel(room) && nick.toLowerCase() !== currentNick.toLowerCase()) {
-            noteInvite(room, params[1], nick);
-            log('INFO', `${nick} invited ${params[1]} to ${room} — counts as vouched for voice.`);
+            noteInvite(room, who, nick);
+            log('INFO', `${nick} invited ${who} to ${room} — counts as vouched for voice.`);
         }
     }
     if (command === 'JOIN' && isMe(nick)) {

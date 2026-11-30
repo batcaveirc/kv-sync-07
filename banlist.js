@@ -20,6 +20,21 @@ function isPlainMask(m) {
     return /^[^\s!@#:]+![^\s!@#]+@[^\s!@#]+$/.test(String(m || ''));
 }
 
+/**
+ * A ban on a whole AREA rather than a person: a wildcard mixed into the host
+ * (or ident) — *!*@*.40e0.2409.IP, *!*@*jp*, *!*84cv.40e0.2409.IP@*. Owner,
+ * 2026-11-30: one of these kicked everyone on a region's network the moment
+ * they joined; "dont want hardbans saved on github". A lone * (nick!*@*) is a
+ * nick ban and is fine.
+ */
+function isRangeMask(m) {
+    const s = String(m || '');
+    const at = s.lastIndexOf('@'), bang = s.indexOf('!');
+    if (at < 0 || bang < 0) return false;
+    const partial = (x) => /[*?]/.test(x) && x !== '*';
+    return partial(s.slice(bang + 1, at)) || partial(s.slice(at + 1));
+}
+
 function globToRe(mask) {
     const esc = String(mask).toLowerCase().replace(/[.+^${}()|[\]\\]/g, '\\$&')
         .replace(/\*/g, '.*').replace(/\?/g, '.');
@@ -35,10 +50,16 @@ class BanList {
         this.entries = [];          // [{m, r, by, at}]
         this._re = new Map();
         this.dirty = false;
+        this.droppedRanges = [];
         try {
             const raw = d.load ? d.load() : '';
             const arr = raw ? JSON.parse(raw) : [];
-            if (Array.isArray(arr)) this.entries = arr.filter((e) => e && isPlainMask(e.m));
+            if (Array.isArray(arr)) {
+                const plain = arr.filter((e) => e && isPlainMask(e.m));
+                this.entries = plain.filter((e) => !isRangeMask(e.m));
+                this.droppedRanges = plain.filter((e) => isRangeMask(e.m)).map((e) => e.m);
+                if (this.droppedRanges.length) this.dirty = true;     // the next save removes them from GitHub
+            }
         } catch (e) { (d.log || (() => {}))('BANLIST', `could not read the saved list: ${e.message}`); }
     }
 
@@ -49,7 +70,7 @@ class BanList {
 
     /** Add a mask. Returns true if it was new. */
     add(mask, reason = '', by = '') {
-        if (!isPlainMask(mask) || this.has(mask)) return false;
+        if (!isPlainMask(mask) || isRangeMask(mask) || this.has(mask)) return false;
         this.entries.push({ m: mask, r: String(reason).slice(0, 60), by: String(by).slice(0, 30), at: this._now() });
         this.dirty = true;
         return true;
@@ -125,4 +146,4 @@ function githubSaver({ token, repo, name = 'BANLIST', fetchFn = fetch }) {
     };
 }
 
-module.exports = { BanList, githubSaver, isPlainMask, globToRe };
+module.exports = { BanList, githubSaver, isPlainMask, isRangeMask, globToRe };

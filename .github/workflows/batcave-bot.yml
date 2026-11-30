@@ -301,7 +301,9 @@ jobs:
           #
           # Set to "on" for a room under active attack, where that trade is worth
           # making for a while.
-          HOLD_UNINVITED: ${{ secrets.HOLD_UNINVITED }}
+          # ON since 2026-11-30 (owner): unregistered + uninvited arrivals get no
+          # voice; mods voice them by hand. Secret "off" restores the old way.
+          HOLD_UNINVITED: ${{ secrets.HOLD_UNINVITED || 'on' }}
           # How often the moderators get ONE line naming everybody currently
           # waiting for a voice. Routine holds no longer interrupt anybody: in a
           # room ChanBot voices everyone into, "an unknown person arrived" is the
