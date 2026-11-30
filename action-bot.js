@@ -2131,10 +2131,26 @@ function say(chan, msg) { rememberSaid(msg); chunk(msg).forEach((c) => send(`PRI
  * things said as a person — AI replies, host lines, unprompted lines, roasts.
  * Game, moderation and command output stays plain and readable.
  */
+const FONT_CHANCE = Math.max(0, Math.min(1, Number(process.env.FONT_CHANCE ?? 0.3)));
+const talkLogged = new Map();
 function chatSay(chan, msg) {
     let out = msg;
+    // What she says herself (leakguard.talkBlock): lenient — adult talk passes;
+    // only sexual+minor, "I'm a bot", typed commands and invented actions stop.
+    const blocked = leakGuard.talkBlock(msg, { minorNick: (w) => roomguard.under18(w) === 'strong' });
+    if (blocked) {
+        if (Date.now() - (talkLogged.get(blocked) || 0) > 60000) {
+            talkLogged.set(blocked, Date.now());
+            log('TALK', `dropped her own line (${blocked}): ${String(msg).slice(0, 90)}`);
+        }
+        return;
+    }
     try {
-        if (STYLE_LINES && homeChannels.has(chanKey(chan)) && !/[\x02\x03\x1d\x1f]/.test(msg)) {
+        // The owner's fonts on SOME lines, not every one: half of everything
+        // she said was in a fancy font (Discord record, 16-30 Nov), which no
+        // person in the room does. FONT_CHANCE (default 0.3).
+        if (STYLE_LINES && homeChannels.has(chanKey(chan)) && !/[\x02\x03\x1d\x1f]/.test(msg)
+            && Math.random() < FONT_CHANCE) {
             out = styleLine(msg, { names: [...(members.get(chanKey(chan)) || [])] });
         }
     } catch (e) { out = msg; }
@@ -3878,7 +3894,7 @@ function proactiveSystemPrompt() {
         + `It is currently ${timeOfDayIST()} in IST — factor that into your tone (sleepy at `
         + `late night, bright at morning).\n`
         + `HARD RULES (any one of these broken = the line is wrong):\n`
-        + `- ONE line, under 20 words.\n`
+        + `- ONE line, under 14 words.\n`
         + `- NEVER mention commands, features, bots, this platform, "I can help you with", `
         + `  "would you like to", or anything meta. You are a person in the room, nothing else.\n`
         + `- NEVER quote someone's past lines verbatim. REFERENCE them, naturally.\n`
@@ -4100,6 +4116,20 @@ function peerActedWithin(nick, ms) {
     return Date.now() - rec.at < (ms || PEER_ACT_TTL_MS);
 }
 
+/** One YouTube search: {line} ("▶ title — link"), {status} on an HTTP error, or {} for no hit. */
+async function ytFind(query) {
+    const url = 'https://www.googleapis.com/youtube/v3/search?part=snippet&type=video'
+        + `&maxResults=1&q=${encodeURIComponent(query)}&key=${config.youtubeKey}`;
+    const res = await fetch(url);
+    if (!res.ok) { log('ERR', `YouTube API ${res.status}`); return { status: res.status }; }
+    const item = (await res.json())?.items?.[0];
+    if (!item?.id?.videoId) return {};
+    const title = String(item.snippet?.title || 'video')
+        .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').slice(0, 120);
+    return { line: `▶ ${title} — https://youtu.be/${item.id.videoId}` };
+}
+
 function trustSend(verb, data) {
     const chan = busChannel();
     if (!chan) return;
@@ -4145,6 +4175,20 @@ function handleTrustLine(from, text) {
         // anybody can type "::flag" in the trust channel.
         if (!isOneOfOurs(from)) { log('MOD', `ignored ::flag from ${from} — not one of our bots`); return; }
         noteTrouble(data.n, data.h, `${data.w || 'trouble'} in ${data.r || 'a shadow room'}`);
+        return;
+    }
+    if (verb === 'play') {
+        // Andromeda's host mode wants a song on. She used to TYPE ",yt <song>"
+        // in the room — 42 commands from the bots themselves in two weeks,
+        // which reads as machinery. Now she asks here and only the link shows.
+        if (!isOneOfOurs(from)) { log('INFO', `ignored ::play from ${from} — not one of our bots`); return; }
+        const room = String(data.c || '');
+        const q = String(data.q || '').slice(0, 80);
+        if (!q || !isOurChannel(room) || !mayPostIn(room) || !config.youtubeKey) return;
+        if (Date.now() - (lastYt.get(chanKey(room)) || 0) < 8000) return;
+        lastYt.set(chanKey(room), Date.now());
+        ytFind(q).then((got) => { if (got.line) say(room, got.line); })
+            .catch((e) => log('ERR', `YouTube (::play): ${e.message}`));
         return;
     }
     // Reserved for later: ::mem (full-sync pulls)
@@ -4516,6 +4560,10 @@ function modReport(chan, nick, what, reason) {
 
 /** A public roast in place of the [MOD] line, if retort.js has one for them. */
 function roastInRoom(chan, nick, reason) {
+    // Removed for their NICK, before saying a word: no public insult. "rakshit:
+    // You had one job here — be tolerable" went to someone kicked for a
+    // filtered word in his nick (Discord record, 2026-11-25).
+    if (/\bnick\b/i.test(String(reason || ''))) return;
     const line = retort.lineFor(nick, reason, tierOf(chan, nick));
     if (line) chatSay(chan, `${nick}: ${line}`);
 }
@@ -7018,21 +7066,13 @@ function handleCommand(chan, nick, message) {
             lastYt.set(chanKey(chan), now);
             (async () => {
                 try {
-                    const url = 'https://www.googleapis.com/youtube/v3/search?part=snippet&type=video'
-                        + `&maxResults=1&q=${encodeURIComponent(query)}&key=${config.youtubeKey}`;
-                    const res = await fetch(url);
-                    if (!res.ok) {
-                        log('ERR', `YouTube API ${res.status}`);
-                        reply(res.status === 403 ? 'YouTube quota or key problem — try later.' : 'YouTube lookup failed.');
+                    const got = await ytFind(query);
+                    if (got.status) {
+                        reply(got.status === 403 ? 'YouTube quota or key problem — try later.' : 'YouTube lookup failed.');
                         return;
                     }
-                    const data = await res.json();
-                    const item = data?.items?.[0];
-                    if (!item?.id?.videoId) { reply(`Nothing found for "${query.slice(0, 40)}".`); return; }
-                    const title = String(item.snippet?.title || 'video')
-                        .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-                        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').slice(0, 120);
-                    say(chan, `▶ ${title} — https://youtu.be/${item.id.videoId}`);
+                    if (!got.line) { reply(`Nothing found for "${query.slice(0, 40)}".`); return; }
+                    say(chan, got.line);
                 } catch (e) {
                     log('ERR', `YouTube: ${e.message}`);
                     reply('YouTube lookup errored.');
@@ -9551,6 +9591,7 @@ function handleLine(line) {
             // like a person half-watching the room — and spends no AI call on
             // it. Never an owner, never a question (mood.js).
             const passes = (!speaker || isMe(speaker))
+                && !isMe(String(msg).trim().split(/[\s,:]+/)[0] || '')
                 && mood.letPass({ owner: isOwner(nick), question: /\?|^\s*\S+[,:]?\s*(what|why|how|who|where|when|which|can|could|will|would|do|does|did|is|are|kya|kaise|kaun|kyu|kab|kahan)\b/i.test(msg) || requestTarget(msg, nick, tgt) != null });
             if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
             if ((!speaker || isMe(speaker)) && !passes) {

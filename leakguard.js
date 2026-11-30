@@ -81,4 +81,29 @@ function lineLeak(line, isOwnerNick = () => false) {
     return leakReason(text);
 }
 
-module.exports = { providerNotice, leakReason, lineLeak, plain };
+// ── What she SAYS (owner, 2026-11-30: "the rooms are nsfw so be lenient ...
+// stop only the absolute necessary things"). Adult talk is allowed. Only these
+// are stopped, on lines the bot itself writes (chatSay), from the Discord
+// record of 16-30 Nov:
+//   - anything sexual next to anything that says "minor" — one line paired
+//     "sexy dress" with "school girl";
+//   - saying she is a bot ("Just a bot trying to play matchmaker, ignore the
+//     spam lol", "did the chatbot just drop a moonlit joke");
+//   - typing a command into the room (",yt …", "!!yt …": 42 of them);
+//   - claiming an action she did not take ("Topic changed to …").
+const MINOR = /\b(school ?girls?|school ?boys?|school ki|schoolgirl|teen(ager|agers|s)?|under ?age(d)?|minors?|child(ren)?|kids?|little girls?|chhoti (ladki|bachi)|bach?ch?i|nabalig|lolita|loli|jail ?bait|1[0-7] ?(yo|y\/o|yrs?|years? old|saal)|class (5|6|7|8|9|10|11|12)(th)?)\b/i;
+const SEXUAL = /\b(sex\w*|nude\w*|naked|horny|kiss\w*|bed|fuck\w*|chod\w*|chud\w*|boobs?|tits?|ass|dick|cock|pussy|lund|cho+t|chut|rape\w*|seduc\w*|kinky|porn\w*|arous\w*|moan\w*|lingerie|strip\w*|hot(tie)?|naughty|bang\w*|thigh\w*|lust\w*)\b/i;
+const SELF_BOT = /\b(i'?m|i am|just|only|me,? (a|an|the)) ?(a |an |the )?(bot|chat ?bot|robot|ai|language model)\b|\bthe chat ?bot\b|\bas an ai\b/i;
+const TYPED_CMD = /^\s*(!!|\$\$?|,|\.)[a-z]{2,}\b/i;
+const FAKE_ACTION = /\btopic changed to\b|\bhas (kicked|banned|muted) \w+/i;
+function talkBlock(text, opts = {}) {
+    const minorNick = typeof opts.minorNick === 'function' ? opts.minorNick : () => false;
+    const t = plain(text);
+    if (SEXUAL.test(t) && (MINOR.test(t) || t.split(/[^\w|^\-]+/).some((w) => w && minorNick(w)))) return 'sexual + minor';
+    if (SELF_BOT.test(t)) return 'calls herself a bot';
+    if (TYPED_CMD.test(t)) return 'a typed command';
+    if (FAKE_ACTION.test(t)) return 'claims an action';
+    return '';
+}
+
+module.exports = { providerNotice, leakReason, lineLeak, plain, talkBlock };
