@@ -19,7 +19,10 @@ srv.listen(0,'127.0.0.1', async() => {
   PORT = srv.address().port;
  const bot=spawn('node',['-r',`${__dirname}/groqstub.js`,
    '../action-bot.js'],{
-   env:{...process.env,IRC_SERVER:'127.0.0.1',IRC_PORT:String(PORT),IRC_TLS:'off',
+   // HOLD_UNINVITED off: this file tests the OPEN ladder (everyone voiced).
+   // The owner made 'registered or invited only' the default on 2026-11-30;
+   // that rule is tested in holdback.js. Both settings remain supported.
+   env:{...process.env,HOLD_UNINVITED:'off',IRC_SERVER:'127.0.0.1',IRC_PORT:String(PORT),IRC_TLS:'off',
      IRC_NICK:'Dracula',IRC_CHANNEL:'#batcave',OWNERS:'boss',WHITELIST:'vikram',
      MODERATED_ROOMS:'#batcave',DEVOICE_MINUTES:'1',WARN_LIMIT:'3',
      WARN_LIMIT_REGISTERED:'2',KICK_UNREGISTERED:'off',
