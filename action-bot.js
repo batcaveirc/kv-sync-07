@@ -761,11 +761,10 @@ function signpost(chan, current) {
         // this overwrote any topic that did not already mention ,help, which
         // is every topic a person has ever set, and I described it in the
         // commit as leaving human topics alone. It did not.
-        for (const o of config.owners) {
-            notice(o, `\x0306[TOPIC]\x03 ${chan} has a topic already, so I left it. `
-                + `To use mine instead: \x02,topic ${chan}\x02`);
-        }
-        log('INFO', `${chan} already has a topic — left alone.`);
+        // Log only (owner, 2026-11-30: "do we need this function"). It was a
+        // NOTICE to every owner on every restart — several a day — about a
+        // decision that needs nobody. ,topic <room> still replaces it.
+        log('INFO', `${chan} already has a topic — left alone (,topic ${chan} to use mine).`);
         return;
     }
     send(`TOPIC ${chan} :${desiredTopic(chan)}`);

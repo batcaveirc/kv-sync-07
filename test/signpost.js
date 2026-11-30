@@ -80,9 +80,11 @@ run((sent) => {
     c('a room that HAS a topic is left alone',
       !topics.some((l) => l.startsWith(`TOPIC ${TAKEN}`)),
       topics.join(' | ') + ' — somebody wrote that, it is not ours to replace');
-    c('but the owner is told, with the command to apply it',
-      sent.some((l) => /NOTICE vikram .*TOPIC.*,topic/i.test(l)),
-      sent.filter((l) => /NOTICE vikram/.test(l)).join(' | ') || '(owner never told)');
+    // Changed on purpose 2026-11-30: this was a NOTICE to the owner on every
+    // restart (owner: "do we need this function"). It is a log line now.
+    c('and the owner is NOT sent a notice about it on every restart',
+      !sent.some((l) => /NOTICE vikram .*TOPIC/i.test(l)),
+      sent.filter((l) => /NOTICE vikram/.test(l)).join(' | '));
     c('and it is written once, not on a loop',
       topics.filter((l) => l.startsWith(`TOPIC ${BLANK}`)).length === 1,
       `${topics.filter((l) => l.startsWith(`TOPIC ${BLANK}`)).length} writes`);
