@@ -36,6 +36,13 @@ srv.listen(0, '127.0.0.1', async () => {
   sock.write(':Umbra9!u@Keeping.The.Night.Company PRIVMSG #batcave :Vikram, the night is young\r\n');
   await wait(500);
   c('once the other bot answers him, the conversation is not hers to continue', (await line('haha nice')).length === 0);
+  // Owner's transcript 2026-11-30: "stop talking to me now" and she carried on.
+  await wait(2500);
+  c('"Dracula hey" starts a fresh conversation', (await line('Dracula hey')).length > 0);
+  c('a bare "im good" is not answered (people do not answer acknowledgements)', (await line('im good')).length === 0);
+  c('"stop talking to me now" gets no reply', (await line('stop talking to me now')).length === 0);
+  c('and she stays quiet after it', (await line('what a weirdo')).length === 0);
+  c('until he calls her by name again', (await line('Dracula ok come back')).length > 0);
   bot.kill(); srv.close();
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); process.exit(f ? 1 : 0);
 });

@@ -1021,7 +1021,11 @@ const DEFAULT_NAMES = [
 const PERSONA_LINE = 'You are a woman from the US (your voice clips sound American): playful, witty, confident; speak as one (she/her). You understand Hinglish fine. '
     // Owner's transcript 2026-11-30: flowery, punny replies to "hi" read as a bot.
     + 'Text like a normal person in a chatroom: plain words, usually under 15, no poetry, no puns or rhymes for their own sake, '
-    + 'nothing about the night, stars or secrets. "all good, wbu?" beats a clever line. Do not open with their name. ';
+    + 'nothing about the night, moon, stars, fangs or secrets. Do not open with their name. Never ask the same question twice '
+    + '(not "wbu" again and again); react to what they actually said. '
+    // 2026-11-30: "main rude/slow tha" from a woman, then she argued about it.
+    + 'In Hindi/Hinglish you are a woman: thi, rahi thi, gayi, karti hoon, sakti hoon - never tha/raha/gaya about yourself. '
+    + 'If someone says you got something wrong, accept it in a few words and move on; never argue or explain yourself. ';
 const NICK_POOL = listRaw(process.env.NICK_POOL);
 const nameBank = () => (NICK_POOL.length ? NICK_POOL : DEFAULT_NAMES);
 
@@ -1568,8 +1572,7 @@ const host = new Host({
     log: (tag, m) => log(tag, m),
     // Styled (font of the day, a colour, names in bold) unless STYLE_LINES=off.
     say: (c, line) => {
-        chatSay(c, line);
-        rememberSaid2(c, currentNick, line);
+        chatSay(c, line);           // chatSay records it in recentSaid
     },
     lines: (c) => recentSaid.get(chanKey(c)) || [],
     isOurs: (n) => String(n).toLowerCase() === String(currentNick).toLowerCase() || isOneOfOurs(n),
@@ -2160,6 +2163,9 @@ function chatSay(chan, msg) {
     // Remember the PLAIN words: the repeat check compares letters, and a line
     // remembered in a fancy font never matched, so repeats slipped through.
     rememberSaid(msg);
+    // Into the room history she reads too, so she knows what she said (her AI
+    // replies were missing from it; only host lines were added).
+    rememberSaid2(chan, currentNick, msg);
     chunk(out).forEach((c) => send(`PRIVMSG ${chan} :${c}`));
 }
 function notice(nick, msg) { chunk(msg).forEach((c) => send(`NOTICE ${nick} :${c}`)); }
@@ -5745,7 +5751,8 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
     // had already forgotten the first one. recentSaid was already collecting the
     // room and nothing here ever read it.
     const said = recentSaid.get(chanKey(chan || '')) || [];
-    const seen = transcript(said, { me: config.nick, limit: 8 });
+    // Her CURRENT nick: under a rotated name her own lines were not marked as hers.
+    const seen = transcript(said, { me: currentNick, limit: 8 });
     const messages = [
         { role: 'system', content:
             `You are a long-time regular in an IRC chat room; your name is simply your nick `
@@ -5922,15 +5929,27 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             }
         }
         if (r.why) log('AI', `Reply to ${who} shaped: ${r.why}.`);
-        const out = r.text;
-        if (aim) aimedReplies.add(out);
+        let out = r.text;
         // Repetition is the loudest tell and the one no prompt fixes: the same
         // clever line twice is worse than a dull one once. Saying nothing is a
         // perfectly human thing to do, so that is the fallback.
+        // One more try with the repeat named, before silence: being ignored
+        // when you ask her something directly reads worse than a dull line
+        // ("paige98 explain this" got nothing, live 2026-11-30, after a run
+        // of "all good, wbu?").
         if (isRepeat(out, ourLines)) {
-            log('INFO', `Dropped a reply to ${who} — it was something I had already said.`);
-            return null;
+            log('INFO', `Reply to ${who} repeated myself — asking once more.`);
+            body.messages = messages.concat([{ role: 'system', content:
+                `You just said something like "${out.slice(0, 80)}" already. Say something different, `
+                + 'answering what they just said. Do not ask "wbu".' }]);
+            const again = shape(await ask());
+            out = again.text;
+            if (!out || isRepeat(out, ourLines)) {
+                log('INFO', `Dropped a reply to ${who} — it was something I had already said.`);
+                return null;
+            }
         }
+        if (aim) aimedReplies.add(out);
         return out;
     } catch (e) { return null; }
 }
@@ -6158,6 +6177,11 @@ function answerCloning(chan, asker, victim) {
 // mood, and a follow-up without her name still reaches her — unless it names
 // somebody else in the room, which means they turned to talk to them.
 const CONVO_MS = 2 * 60000;
+const TOLD_TO_STOP = /\b(stop (talking|replying|texting)|shut ?up|stfu|chup( kar| ho)?|leave me alone|go away|don'?t (talk|reply) to me|bas kar|band kar)\b/i;
+const ACK_ONLY = /^\s*(ok(ay)?|k+|kk|hm+|lol+|haha+|hehe+|nice|cool|im good|i'?m good|good|fine|same|yes|yeah|ya+|no|nah|thanks|thx|ty|acha|accha|theek( hai)?|hmm+)\s*[.!😄😂🙂❤️]*\s*$/i;
+const hushedBy = new Map();         // nick(lower) -> when they told her to stop
+const hushed = (nick) => Date.now() - (hushedBy.get(String(nick).toLowerCase()) || 0) < 30 * 60000;
+const replyPending = new Set();     // nick(lower) with an answer on its way
 const convoWith = new Map();        // nick(lower) -> { chan, at }
 function talkingWith(nick, chan) {
     const c = convoWith.get(String(nick).toLowerCase());
@@ -9612,7 +9636,18 @@ function handleLine(line) {
         // A conversation carries on without her name in every line, the way
         // people talk (owner, 2026-11-30: "hi umbra9" ... "how will we do
         // that" went unanswered until he repeated the name).
-        const followUp = !addressedToUs(msg) && inConvo(nick, tgt, msg);
+        // "stop talking to me now" — and she kept talking (live 2026-11-30).
+        // Told to stop, she stops: no reply, and no follow-ups for 30 minutes
+        // unless they call her by name again.
+        if ((addressedToUs(msg) || talkingWith(nick, tgt)) && TOLD_TO_STOP.test(msg)) {
+            hushedBy.set(String(nick).toLowerCase(), Date.now());
+            convoWith.delete(String(nick).toLowerCase());
+            log('INFO', `${nick} told me to stop — going quiet with them.`);
+            return;
+        }
+        if (addressedToUs(msg)) hushedBy.delete(String(nick).toLowerCase());
+        const followUp = !addressedToUs(msg) && inConvo(nick, tgt, msg)
+            && !hushed(nick) && !replyPending.has(String(nick).toLowerCase()) && !ACK_ONLY.test(msg);
         if (followUp) log('INFO', `${nick} is still talking to me — answering without my name`);
         if (addressedToUs(msg) || followUp) {
             const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
@@ -9627,8 +9662,14 @@ function handleLine(line) {
             if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
             if ((!speaker || isMe(speaker)) && !passes) {
                 const askedAt = recentSaid.get(chanKey(tgt))?.length || 0;
+                // One answer at a time per person: two quick lines ("im good",
+                // "all well babe") got two near-identical replies 4s apart.
+                const pk = String(nick).toLowerCase();
+                if (replyPending.has(pk)) return;
+                replyPending.add(pk);
+                setTimeout(() => replyPending.delete(pk), 20000);
                 getAIResponse(msg, nick, tgt).then((r) => {
-                    if (!r) return;
+                    if (!r) { replyPending.delete(pk); return; }
                     // Name them only when somebody else has spoken since, so the
                     // room can tell who is being answered. "nick: " on every line
                     // is something no person types.
@@ -9636,7 +9677,7 @@ function handleLine(line) {
                     const line = aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) ? `${nick}: ${r}` : r);
                     // And not in 400ms. An instant answer to everything is a tell
                     // no wording can hide.
-                    setTimeout(() => { chatSay(tgt, line); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
+                    setTimeout(() => { chatSay(tgt, line); replyPending.delete(pk); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
                                typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
                 });
             }
