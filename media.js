@@ -168,7 +168,32 @@ async function voice(text, f = fetch) {
     if (!res) throw Object.assign(new Error(`Groq voice refused on every key — ${errs.join(' | ')}`), { status: 400 });
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 100) throw new Error('Groq returned no audio');
-    return upload(buf, 'voice.wav', f);
+    // 2026-11-30 owner: "it sends a .wav file which doesnt play ... i want the
+    // voice to be posted as .mp3". Groq's Orpheus only speaks WAV, so convert.
+    let mp3 = null;
+    try { mp3 = await toMp3(buf); } catch (e) {
+        if (!toMp3.warned) { toMp3.warned = true; console.log(`[voice] mp3 conversion failed, posting wav: ${e.message}`); }
+    }
+    return mp3 ? upload(mp3, 'voice.mp3', f) : upload(buf, 'voice.wav', f);
 }
 
-module.exports = { image, voice, upload, probe, refuse, Limiter, MINOR, SEXUAL, HOSTS };
+/** WAV bytes -> MP3 bytes through ffmpeg (on every GitHub runner). Rejects with the reason. */
+function toMp3(wav, bin = process.env.FFMPEG_PATH || 'ffmpeg') {
+    return new Promise((resolve, reject) => {
+        const { spawn } = require('child_process');
+        const p = spawn(bin, ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-f', 'mp3', '-b:a', '96k', 'pipe:1']);
+        const out = []; let err = '';
+        p.stdout.on('data', (d) => out.push(d));
+        p.stderr.on('data', (d) => { err += d; });
+        p.on('error', reject);
+        p.on('close', (code) => {
+            const b = Buffer.concat(out);
+            if (code === 0 && b.length > 100) resolve(b);
+            else reject(new Error(`ffmpeg exit ${code} ${err.slice(0, 80)}`));
+        });
+        p.stdin.on('error', () => {});
+        p.stdin.end(wav);
+    });
+}
+
+module.exports = { image, voice, toMp3, upload, probe, refuse, Limiter, MINOR, SEXUAL, HOSTS };
