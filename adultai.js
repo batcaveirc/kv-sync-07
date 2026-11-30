@@ -34,6 +34,37 @@ const PROVIDERS = [
     },
 ];
 
+// A service can answer HTTP 200 with its OWN notice as the "reply" (2026-11-30:
+// Pollinations sent "This model needs a paid balance ... [Top up](https://enter.
+// pollinations.ai/...)" and it was posted in #batcave). Such text is a provider
+// failure, never chat. Every pattern is provider-shaped, so normal chat about
+// "topping up" a phone does not match (test/providernotice.js).
+const NOTICE = [
+    /paid balance/i,
+    /\binsufficient (balance|credits?|funds|quota)\b/i,
+    /\b(this|the) model (needs|requires) (a )?(paid|credit|balance)/i,
+    /if this isn.?t your \w+ account/i,
+    /\b(enter|auth|api)\.pollinations\.ai\b/i,
+    /openrouter\.ai\/(settings|credits)/i,
+    /\b(api key|apikey) (is )?(invalid|missing|required|expired)\b/i,
+    /\brate limit (exceeded|reached)\b/i,
+    /\bquota (exceeded|exhausted)\b/i,
+    /\bupgrade (your|to a) (plan|paid)/i,
+];
+function providerNotice(text) {
+    const t = String(text || '');
+    return NOTICE.some((r) => r.test(t));
+}
+/** Throw (status 402, so callers bench it) when a 200 reply is really a service notice. */
+function guardNotice(name, data) {
+    if (providerNotice(data?.choices?.[0]?.message?.content)) {
+        const e = new Error(`${name} answered with a service notice (no credit?)`);
+        e.status = 402;
+        throw e;
+    }
+    return data;
+}
+
 const bench = new Map();                     // name -> until (ms)
 function benchMs(status) {
     if (status === 401 || status === 403 || status === 402) return 6 * 3600000;   // key / credit problem
@@ -77,7 +108,13 @@ async function adultChat(body, deps = {}) {
                 continue;
             }
             const data = await res.json();
-            if (data?.choices?.[0]?.message?.content) { data._provider = p.name; return data; }
+            const said = data?.choices?.[0]?.message?.content;
+            if (said && providerNotice(said)) {
+                bench.set(p.name, now + benchMs(402));
+                log('AI', `adult ${p.name} answered with a service notice (no credit?) — benched, not posted`);
+                continue;
+            }
+            if (said) { data._provider = p.name; return data; }
             log('AI', `adult ${p.name} returned nothing`);
         } catch (e) {
             bench.set(p.name, now + benchMs(0));
@@ -131,7 +168,7 @@ async function _ordinary(name, model, body, f = fetch) {
             max_tokens: Math.max(body.max_tokens || 0, 300), ...(p.extra || {}) }),
     });
     if (!res.ok) { const e = new Error(`${name} HTTP ${res.status}`); e.status = res.status; throw e; }
-    return res.json();
+    return guardNotice(name, await res.json());
 }
 const openrouterChat = (body, f) => _ordinary('openrouter', process.env.OPENROUTER_CHAT_MODEL || 'openrouter/free', body, f);
 const veniceChat = (body, f) => _ordinary('venice', process.env.VENICE_CHAT_MODEL || 'qwen-3-8-flash', body, f);
@@ -180,4 +217,4 @@ async function limits(deps = {}) {
     return out;
 }
 
-module.exports = { adultChat, configured, probeEach, limits, openrouterChat, veniceChat, PROVIDERS, _bench: bench };
+module.exports = { providerNotice, guardNotice, adultChat, configured, probeEach, limits, openrouterChat, veniceChat, PROVIDERS, _bench: bench };

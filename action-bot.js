@@ -5003,7 +5003,7 @@ async function _pollinationsCall(body) {
         e.status = res.status;
         throw e;
     }
-    return await res.json();
+    return adultAi.guardNotice('pollinations', await res.json());
 }
 
 // A provider that just refused is benched instead of retried on every message.
@@ -5014,7 +5014,7 @@ async function _pollinationsCall(body) {
 // 5xx is an outage blip (3 min).
 const providerBench = new Map();          // name -> until (ms)
 function benchMs(status) {
-    if (status === 401 || status === 403) return 6 * 3600000;
+    if (status === 401 || status === 402 || status === 403) return 6 * 3600000;
     if (status === 429) return 10 * 60000;
     if (status >= 500) return 3 * 60000;
     return 0;
@@ -5053,7 +5053,9 @@ async function groqChat(body) {
         const name = p.name;
         tried.push(name);
         try {
-            const out = await p.run(body);
+            // Last line of defence for every provider: a service notice in a
+            // 200 reply is a failure, never something to post in the room.
+            const out = adultAi.guardNotice(name, await p.run(body));
             if (out) {
                 providerBench.delete(name);
                 if (tried.length > 1) log('AI', `Served from ${name} (tried: ${tried.join('->')}).`);
