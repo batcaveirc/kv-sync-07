@@ -9460,6 +9460,15 @@ async function shutdown(sig) {
 }
 process.on('SIGTERM', () => { shutdown('SIGTERM'); });
 process.on('SIGINT', () => { shutdown('SIGINT'); });
+// Planned handover BEFORE the job's 350-minute limit (2026-11-30). The hand-off
+// above depended on GitHub's SIGTERM; Andromeda's run was killed at the limit
+// with no signal handled ("Terminate orphan process"), no successor was asked
+// for, and the throttled cron left her offline for 30+ minutes. Leave on our own
+// clock instead: ask for the successor (it queues behind us), quit, exit.
+const HANDOVER_MIN = Number(process.env.HANDOVER_MIN || 335);
+if (process.env.GITHUB_ACTIONS && HANDOVER_MIN > 0) {
+    setTimeout(() => { shutdown('planned-handover'); }, HANDOVER_MIN * 60000);
+}
 
 // --- Protective shield: never let a single bad path crash the whole bot ----
 //
