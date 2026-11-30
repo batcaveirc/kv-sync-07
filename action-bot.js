@@ -927,18 +927,20 @@ const NICK_ROTATE = !/^(0|false|no|off)$/i.test(String(process.env.NICK_ROTATE |
 // rather choose. Deliberately excluded: the account name, the other bots' names,
 // and anything the nick filter would object to.
 // 2026-11-30 owner: "keep the bot that uses ,speak as a female character from
-// now use all the female type nicks instead of gothic ones". Her voice
-// (Orpheus "hannah") is already a woman's. Left out on purpose: the scenery
-// bots' names (aarav, nidhi, zoya, tara, sana) and names close to regulars
-// (Mahi, Kanika, trishna, Jiya) so the impostor check never fires between them.
+// now use all the female type nicks instead of gothic ones", then: "use western
+// names because the voice it sends sounds like western woman". Her voice
+// (Orpheus "hannah") is an American woman's, so the name matches it.
+// Left out on purpose: Andromeda's pool (Selene, Stella, Phoebe, Cynthia...),
+// the scenery bots' names (aarav, nidhi, zoya, tara, sana), and names close to
+// regulars, so the impostor check never fires between them.
 const DEFAULT_NAMES = [
-    'Meera', 'Riya', 'Naina', 'Kiara', 'Ishita', 'Aaliya', 'Myra', 'Rhea',
-    'Avni', 'Diya', 'Saanvi', 'Kavya', 'Siya', 'Ruhi', 'Nyra', 'Sofia',
-    'Inaya', 'Tanvi', 'Aditi', 'Zara',
+    'Emily', 'Hannah', 'Chloe', 'Olivia', 'Sophie', 'Emma', 'Madison', 'Ashley',
+    'Jessie', 'Megan', 'Lauren', 'Brooke', 'Kayla', 'Rachel', 'Amber', 'Natalie',
+    'Claire', 'Holly', 'Paige', 'Jenna',
 ];
 // She is a woman in the room; the AI prompts say so, so replies, flirting and
 // self-references stay consistent with the name and the voice.
-const PERSONA_LINE = 'You are a woman: playful, witty, confident; speak as one (she/her). ';
+const PERSONA_LINE = 'You are a woman from the US (your voice clips sound American): playful, witty, confident; speak as one (she/her). You understand Hinglish fine. ';
 const NICK_POOL = listRaw(process.env.NICK_POOL);
 const nameBank = () => (NICK_POOL.length ? NICK_POOL : DEFAULT_NAMES);
 
