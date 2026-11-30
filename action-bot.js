@@ -926,11 +926,19 @@ const NICK_ROTATE = !/^(0|false|no|off)$/i.test(String(process.env.NICK_ROTATE |
 // a stranger who turned up. NICK_POOL replaces the list entirely if you would
 // rather choose. Deliberately excluded: the account name, the other bots' names,
 // and anything the nick filter would object to.
+// 2026-11-30 owner: "keep the bot that uses ,speak as a female character from
+// now use all the female type nicks instead of gothic ones". Her voice
+// (Orpheus "hannah") is already a woman's. Left out on purpose: the scenery
+// bots' names (aarav, nidhi, zoya, tara, sana) and names close to regulars
+// (Mahi, Kanika, trishna, Jiya) so the impostor check never fires between them.
 const DEFAULT_NAMES = [
-    'Nosferatu', 'Orlok', 'Alucard', 'Strigoi', 'Moroi', 'Upir', 'Dhampir',
-    'Varney', 'Carfax', 'Lamia', 'Corvus', 'Noctis', 'Vesper', 'Umbra',
-    'Sanguine', 'Nachtwolf', 'Draugr', 'Coffin', 'Cryptic', 'Mortis',
+    'Meera', 'Riya', 'Naina', 'Kiara', 'Ishita', 'Aaliya', 'Myra', 'Rhea',
+    'Avni', 'Diya', 'Saanvi', 'Kavya', 'Siya', 'Ruhi', 'Nyra', 'Sofia',
+    'Inaya', 'Tanvi', 'Aditi', 'Zara',
 ];
+// She is a woman in the room; the AI prompts say so, so replies, flirting and
+// self-references stay consistent with the name and the voice.
+const PERSONA_LINE = 'You are a woman: playful, witty, confident; speak as one (she/her). ';
 const NICK_POOL = listRaw(process.env.NICK_POOL);
 const nameBank = () => (NICK_POOL.length ? NICK_POOL : DEFAULT_NAMES);
 
@@ -955,7 +963,8 @@ if (NICK_PICK_AT_CONNECT && NICK_ROTATE && nameBank().length > 1) {
     // "Mortis47" has no owner; our IDENTIFY targets config.nsAccount, not
     // the current nick, but the collision pattern alone is what tripped
     // the ops. Numbered nicks never collide.
-    const pick = `${base}${2 + Math.floor(Math.random() * 98)}`;
+    // A number after a woman's name reads as her age: 21+ only, never a minor-looking nick.
+    const pick = `${base}${21 + Math.floor(Math.random() * 78)}`;
     console.log(`[INFO] Connect-time nick variation: starting as "${pick}" instead of "${config.nick}"`);
     config.nick = pick;
     currentNick = pick;
@@ -3701,7 +3710,7 @@ function timeOfDayIST() {
 // prompt because that one is built around "<speaker>: <message>" input shape;
 // proactive is unprompted, no speaker.
 function proactiveSystemPrompt() {
-    return `You are ${currentNick}, a long-time regular in #batcave — a late-night IRC room. `
+    return `You are ${currentNick}, a long-time regular in #batcave — a late-night IRC room. ${PERSONA_LINE}`
         + `You are about to say ONE line UNPROMPTED. `
         + `It must sound natural, like a human regular who just thought of something — `
         + `not a presenter, not a game-show host, not a bot, not an assistant.\n`
@@ -5508,7 +5517,7 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
     const messages = [
         { role: 'system', content:
             `You are a long-time regular in an IRC chat room; your name is simply your nick `
-            + `right now, ${currentNick}. Never call yourself Dracula or any other name, never `
+            + `right now, ${currentNick}. ${PERSONA_LINE}Never call yourself Dracula or any other name, never `
             + 'play a vampire or a character, and never volunteer anything about what you are. '
             + 'If someone asks whether you are a bot, laugh it off and move the chat along — '
             + 'no big claim either way.\n'
@@ -7606,7 +7615,7 @@ function nextRotationName(withNumber, forceBase) {
     if (!withNumber && fits(base) && base.toLowerCase() !== now) return base;
     const trunk = base.slice(0, Math.max(3, nickLimit() - 3));
     for (let i = 0; i < 25; i += 1) {
-        const candidate = `${trunk}${2 + Math.floor(Math.random() * 98)}`;
+        const candidate = `${trunk}${21 + Math.floor(Math.random() * 78)}`;   // 21+: reads as an age
         if (candidate.toLowerCase() !== now) return candidate;
     }
     return '';
