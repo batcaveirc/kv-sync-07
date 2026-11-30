@@ -560,11 +560,31 @@ const invitedThisRun = new Set();
 // is not necessarily hostile — but it is the population every raid has come out
 // of, and voice is the one thing worth withholding until somebody looks.
 const invitedHere = new Map();     // nick(lower) -> {chan, by, at}
+// ...and remembered across restarts and reconnects (invited.js): saved to the
+// private INVITED variable, matched by nick or by the host they first joined from.
+const { InvitedList } = require('./invited');
+const invitedList = new InvitedList({
+    load: () => process.env.INVITED || '',
+    save: githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'INVITED' }),
+    log: (t, m) => console.log(`[${t}] ${m}`),
+});
+console.log(`[INVITED] ${invitedList.size} invitation(s) remembered from earlier runs.`);
+let invitedSaveGriped = false;
+setInterval(() => {
+    invitedList.flush().then((r) => {
+        if (r.ok) { invitedSaveGriped = false; return; }
+        if (!invitedSaveGriped) { invitedSaveGriped = true; console.log(`[INVITED] could not save: ${r.why}`); }
+    });
+}, 60000).unref?.();
 function noteInvite(chan, who, by) {
     if (!who) return;
     invitedHere.set(String(who).toLowerCase(), { chan, by: by || 'us', at: Date.now() });
+    invitedList.note(who, by || 'us');
 }
-function wasInvited(who) { return invitedHere.has(String(who).toLowerCase()); }
+function wasInvited(who) {
+    const k = String(who).toLowerCase();
+    return invitedHere.has(k) || invitedList.has(k, hostOf.get(k) || '');
+}
 function alreadyInvited(who, chan) {
     const key = `${chanKey(chan)}|${String(who).toLowerCase()}`;
     if (invitedThisRun.has(key)) return true;
@@ -8906,6 +8926,9 @@ function handleLine(line) {
         // stale. In a +m room the cost of missing one JOIN is a person sitting
         // there unable to speak or to ask why, so belt and braces is the right
         // trade.
+        // An invited arrival: remember the host they came from, so a reconnect
+        // under another nick (name_, Guest123) still counts as invited.
+        if (wasInvited(nick)) invitedList.arrived(nick, hostOf.get(nick.toLowerCase()) || '');
         const voiceIfNeeded = () => {
             if (game.isGameChannel(c) || !config.autoVoice) return;
             if (!deservesVoice(nick, c) || !opped.has(c)) return;

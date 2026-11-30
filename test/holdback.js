@@ -192,6 +192,17 @@ srv.listen(0, '127.0.0.1', async () => {
     c('voiced', out.some((l) => /^MODE #batcave \+v jioguest/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | '));
     c('and NOT taken back', !out.some((l) => /^MODE #batcave -v jioguest/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | '));
 
+    // Owner 2026-11-30: "the disconnected user ... should get voice ... after a
+    // reconnect too if invited by bots" — webchat often comes back as name_.
+    console.log('\n— the invited guest drops and reconnects under another nick —');
+    sock.write(':jioguest!webchat@ab12.cd34.' + GUARDED + ' QUIT :Connection closed\r\n');
+    await wait(1000);
+    out.length = 0;
+    sock.write(`:jioguest_!webchat@ab12.cd34.${GUARDED} JOIN #batcave * :real\r\n`);
+    await wait(9000);
+    c('voiced again', out.some((l) => /^MODE #batcave \+v jioguest_/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | ') || '(nothing)');
+    c('and kept', !out.some((l) => /^MODE #batcave -v jioguest_/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | '));
+
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();
     console.log(f ? `\n${f} FAILED` : '\nALL PASS');

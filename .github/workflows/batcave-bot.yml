@@ -201,6 +201,8 @@ jobs:
           # The ban list the bot keeps instead of the channel (banlist.js) — a
           # repo VARIABLE, not a secret: private, editable, and readable back.
           BANLIST: ${{ vars.BANLIST }}
+          # Invitations remembered across restarts (invited.js), saved by the bot.
+          INVITED: ${{ vars.INVITED }}
           # ,img (Cloudflare Workers AI, free daily allowance) and ,speak (Groq voice).
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
