@@ -1487,11 +1487,11 @@ async function autoVoiceTick() {
         try { line = aiRateOk() ? String(await generateProactiveLine(autoVoice.prompt(target.nick, target.said)) || '') : ''; } catch (e) { line = ''; }
         line = line.replace(/["“”]/g, '').trim();
         if (!line || line.length > 160 || !line.toLowerCase().includes(target.nick.toLowerCase())) line = autoVoice.canned(target.nick);
-        const url = await media.voice(line);
+        const clip = await media.voiceClip(line);
         // Still here, and nobody of ours spoke while it was being made.
         if (![...(members.get(chanKey(room)) || [])].some((n) => n.toLowerCase() === target.nick.toLowerCase())) return;
         autoVoice.sentTo(target.nick);
-        send(`PRIVMSG ${room} :🔊 ${target.nick} ${url}`);
+        sayAudio(room, `🔊 ${target.nick} ${clip.url}`, clip);
         autoVoice.note(currentNick, '🔊', true);
         log('INFO', `auto voice to ${target.nick}: ${line.slice(0, 80)}`);
     } catch (e) {
@@ -1793,7 +1793,7 @@ function mayPostIn(chan) {
 }
 function outboundAllowed(data) {
     if (SPEAK_ANYWHERE) return true;
-    const m = /^(?:PRIVMSG|NOTICE) (#\S+) /.exec(String(data));
+    const m = /^(?:@\S+ )?(?:PRIVMSG|NOTICE) (#\S+) /.exec(String(data));
     if (!m || mayPostIn(m[1])) return true;
     const k = chanKey(m[1]);
     if (!gaggedLogged.has(k)) { gaggedLogged.add(k); log('INFO', `Not posting in ${m[1]} — not one of our rooms.`); }
@@ -1957,6 +1957,17 @@ function isOurOwnWords(msg) {
     return ourLines.some((l) => l.length >= 12 && (l.includes(flat) || flat.includes(l)));
 }
 
+// A voice clip, posted so the web chat plays it in place: the
+// +kiwiirc.com/fileuploader tag marks the first link as audio (that is all the
+// web chat's own upload button adds). Plain link when the server did not ACK
+// message-tags.
+let capMessageTags = false;
+function sayAudio(chan, text, clip) {
+    rememberSaid(text);
+    const tag = capMessageTags && clip && clip.type
+        ? `@+kiwiirc.com/fileuploader=${JSON.stringify({ size: clip.size, type: clip.type })} ` : '';
+    send(`${tag}PRIVMSG ${chan} :${text}`);
+}
 function say(chan, msg) { rememberSaid(msg); chunk(msg).forEach((c) => send(`PRIVMSG ${chan} :${c}`)); }
 
 /**
@@ -7129,8 +7140,9 @@ function handleCommand(chan, nick, message) {
             const limit = owner ? '' : (isImg ? mediaLimits.ok('img', nick, 3, 40) : mediaLimits.ok('speak', nick, 5, 0));
             if (limit) { reply(limit); break; }
             reply(isImg ? 'Drawing it — a few seconds…' : 'Recording it…');
-            (isImg ? media.image(what) : media.voice(what)).then((url) => {
-                chatSay(chan, `${nick}: ${isImg ? '🎨' : '🔊'} ${url}`);
+            (isImg ? media.image(what) : media.voiceClip(what)).then((got) => {
+                const url = isImg ? got : got.url;
+                if (isImg) chatSay(chan, `${nick}: 🎨 ${url}`); else sayAudio(chan, `${nick}: 🔊 ${url}`, got);
                 log('MEDIA', `${nick} ${isImg ? 'img' : 'speak'} → ${url}`);
             }).catch((e) => {
                 log('MEDIA', `${isImg ? 'img' : 'speak'} failed: ${e.message}`);
@@ -7436,7 +7448,9 @@ function connect() {
         //   extended-join  -> the JOIN line carries the NickServ account
         //   account-notify -> we hear about later logins/logouts
         //   multi-prefix   -> NAMES shows all prefixes (@+nick), not just one
-        send('CAP REQ :extended-join account-notify multi-prefix server-time');
+        // message-tags (2026-11-30): lets a voice link carry the web chat's audio tag,
+        // so it shows as a player in the message. Incoming tags are already parsed.
+        send('CAP REQ :extended-join account-notify multi-prefix server-time message-tags');
         send(`NICK ${config.nick}`);
         send(`USER ${config.nick} 0 * :${config.realname}`);
         setTimeout(() => { if (!hasJoined) config.channels.forEach((c) => send(`JOIN ${c}`)); }, 5000);
@@ -7890,6 +7904,7 @@ function handleLine(line) {
 
     if (command === 'CAP') {
         const sub = (params[1] || '').toUpperCase();
+        if (sub === 'ACK') capMessageTags = /(^|[\s:])message-tags(\s|$)/.test(params.slice(2).join(' '));
         if (sub === 'ACK' || sub === 'NAK') { send('CAP END'); log('CAP', line.slice(0, 120)); }
     }
     if (command === '005') {

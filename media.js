@@ -89,6 +89,30 @@ const HOSTS = [
     },
 ];
 
+// The room's own file service (the web chat's upload button uses it; tus
+// protocol, no login). A link from here plus the audio tag is what makes the
+// web chat show a PLAYER in the message instead of a download link.
+const KIWI_FILES = process.env.KIWI_FILES_URL || 'https://kiwiirc.hybridirc.com/files/';
+async function kiwiUpload(buf, filename, type, f = fetch) {
+    const b64 = (v) => Buffer.from(String(v)).toString('base64');
+    const res = await f(KIWI_FILES, {
+        method: 'POST',
+        headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(buf.length),
+            'Upload-Metadata': `filename ${b64(filename)},filetype ${b64(type)}` },
+    });
+    const loc = res.headers && res.headers.get && res.headers.get('location');
+    if (res.status !== 201 || !loc) throw new Error(`kiwi files HTTP ${res.status}`);
+    const url = new URL(loc, KIWI_FILES).href;
+    const put = await f(url, {
+        method: 'PATCH',
+        headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' },
+        body: buf,
+    });
+    if (put.status !== 204) throw new Error(`kiwi files PATCH HTTP ${put.status}`);
+    // The web chat's own uploads end in /<filename>; the server serves both.
+    return `${url}/${encodeURIComponent(filename)}`;
+}
+
 async function upload(buf, filename, f = fetch) {
     const errs = [];
     for (const h of HOSTS) {
@@ -150,7 +174,7 @@ function groqKeys() {
         .map((k) => String(k || '').trim()).filter(Boolean))];
 }
 
-async function voice(text, f = fetch) {
+async function voiceClip(text, f = fetch) {
     const keys = groqKeys();
     if (!keys.length) throw Object.assign(new Error('voice is not set up (Groq key missing)'), { setup: true });
     let res = null; const errs = [];
@@ -174,8 +198,18 @@ async function voice(text, f = fetch) {
     try { mp3 = await toMp3(buf); } catch (e) {
         if (!toMp3.warned) { toMp3.warned = true; console.log(`[voice] mp3 conversion failed, posting wav: ${e.message}`); }
     }
-    return mp3 ? upload(mp3, 'voice.mp3', f) : upload(buf, 'voice.wav', f);
+    const out = mp3 || buf; const name = mp3 ? 'voice.mp3' : 'voice.wav';
+    const type = mp3 ? 'audio/mpeg' : 'audio/wav';
+    let url = '';
+    try { url = await kiwiUpload(out, name, type, f); } catch (e) {
+        if (!kiwiUpload.warned) { kiwiUpload.warned = true; console.log(`[voice] room file service refused, using a public host: ${e.message}`); }
+    }
+    if (!url) url = await upload(out, name, f);
+    return { url, size: out.length, type };
 }
+
+/** The link only (callers that just post a URL). */
+async function voice(text, f = fetch) { return (await voiceClip(text, f)).url; }
 
 /** WAV bytes -> MP3 bytes through ffmpeg (on every GitHub runner). Rejects with the reason. */
 function toMp3(wav, bin = process.env.FFMPEG_PATH || 'ffmpeg') {
@@ -196,4 +230,4 @@ function toMp3(wav, bin = process.env.FFMPEG_PATH || 'ffmpeg') {
     });
 }
 
-module.exports = { image, voice, toMp3, upload, probe, refuse, Limiter, MINOR, SEXUAL, HOSTS };
+module.exports = { image, voice, voiceClip, kiwiUpload, toMp3, upload, probe, refuse, Limiter, MINOR, SEXUAL, HOSTS };

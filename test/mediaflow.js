@@ -1,10 +1,11 @@
 // ,img / ,speak through the real bot: the room gets the link; refusals are private.
 const net = require('net'); const { spawn } = require('child_process');
-const out = []; let sock = null;
+const out = []; let sock = null; let capReq = '';
 const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf = '';
   s.on('data', (d) => { buf += d.toString(); const L = buf.split('\r\n'); buf = L.pop();
     for (const l of L) { if (!l.trim()) continue; out.push(l);
-      if (/^CAP REQ/.test(l)) s.write(':f CAP * ACK :extended-join account-notify multi-prefix server-time\r\n');
+      if (/^CAP REQ/.test(l)) capReq = l;
+      if (/^CAP REQ/.test(l)) s.write(':f CAP * ACK :extended-join account-notify multi-prefix server-time message-tags\r\n');
       if (/^NICK/.test(l)) setTimeout(() => s.write(':f 001 Dracula :hi\r\n'), 30);
       if (/^PING/.test(l)) s.write('PONG :x\r\n');
       if (/^JOIN (\S+)/.test(l)) setTimeout(() => s.write(`:Dracula!b@h JOIN :${l.match(/^JOIN (\S+)/)[1]}\r\n`), 20);
@@ -31,7 +32,13 @@ srv.listen(0, '127.0.0.1', async () => {
   c('the link itself is not restyled (still clickable)', room().some((l) => l.includes('https://litter.catbox.moe/zz9.jpg')));
   out.length = 0;
   sock.write(':megha!m@h PRIVMSG #batcave :,speak hello everyone\r\n'); await wait(2500);
-  c('a voice clip is posted as a link', room().some((l) => /🔊.*https:\/\/litter/.test(l)), room().join(' | '));
+  // 2026-11-30: voice goes to the room's own file service and carries the web
+  // chat's audio tag, so it shows as a player (a bare link only offered a
+  // download). The tag rides in front of PRIVMSG, so look for it on any line.
+  const vl = out.filter((l) => /PRIVMSG #batcave :.*🔊/.test(l));
+  c('a voice clip is posted as a room-file link', vl.some((l) => /🔊.*https:\/\/kiwiirc\.hybridirc\.com\/files\/abc123\/voice\.(mp3|wav)/.test(l)), out.join(' | ').slice(-400));
+  c('it carries the audio tag the web chat plays', vl.some((l) => /^@\+kiwiirc\.com\/fileuploader=\{"size":\d+,"type":"audio\/(mpeg|wav)"\} PRIVMSG #batcave /.test(l)), vl.join(' | '));
+  c('message-tags is requested', /message-tags/.test(capReq), capReq);
   out.length = 0;
   sock.write(':megha!m@h PRIVMSG #batcave :,img nude woman\r\n'); await wait(1500);
   c('an explicit picture outside an adult room is refused privately', !room().length && out.some((l) => /^NOTICE megha :.*adult room/.test(l)), out.join(' | '));
