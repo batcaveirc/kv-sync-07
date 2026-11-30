@@ -24,7 +24,10 @@ srv.listen(0, '127.0.0.1', async () => {
   const cmd = async (who, t) => { out.length = 0; sock.write(`:${who}!u@h PRIVMSG #batcave :${t}\r\n`); await wait(1200);
     return out.filter((l) => l.startsWith(`NOTICE ${who}`)).join(' | '); };
   await wait(6000);
-  c('host mode is already ON at login, before anyone types anything', /Host mode ON for/.test(await cmd('boss', ',host status')));
+  // Changed on purpose 2026-11-30 (owner: "keep the host mode off from now on
+  // turn it on randomly if you feel like"): hosting starts OFF and mood.js
+  // decides when. It used to be ON at login (owner, 2026-11-29).
+  c('host mode is OFF at login — her mood decides when she hosts', !/Host mode ON for/.test(await cmd('boss', ',host status')));
   c('",Host on" switches it on', /Host mode ON/.test(await cmd('boss', ',Host on')));
   c('",host status" reports it', /Host mode ON for/.test(await cmd('boss', ',host status')));
   c('status says why invites are or are not going out', /Invites: /.test(await cmd('boss', ',host status')));

@@ -51,6 +51,7 @@ function nearCommand(cmd) {
 const dailyTopicLib = require('./topic');
 const adultAi = require('./adultai');
 const leakGuard = require('./leakguard');
+const { Mood } = require('./mood');
 const media = require('./media');
 const { Away, note: awayNote } = require('./away');
 const away = new Away();
@@ -1620,11 +1621,17 @@ setInterval(() => { autoVoiceTick().catch(() => {}); }, 3 * 60000).unref?.();
 // On from the moment it logs in (owner, 2026-11-29: "host modes should be
 // automatically on when the bots first log in"), in the main room. HOST_ROOMS
 // names other rooms, or "off" keeps it off until ,host on.
+//
+// Superseded 2026-11-30: "keep the host mode off from now on turn it on
+// randomly if you feel like". Hosting now starts OFF and her mood (mood.js)
+// decides when she feels like it, in the main room only. HOST_ROOMS=off
+// stops the mood from ever switching it on; ,host on/off still works and wins
+// for three hours.
 const HOST_ROOMS_RAW = String(process.env.HOST_ROOMS || '').trim();
-const HOST_START = /^(off|none|0|no)$/i.test(HOST_ROOMS_RAW) ? []
-    : (HOST_ROOMS_RAW ? HOST_ROOMS_RAW.split(',').map((x) => x.trim()).filter(Boolean) : [config.channels[0]].filter(Boolean));
-for (const r of HOST_START) host.on(r);
-if (HOST_START.length) log('HOST', `host mode on at login in ${HOST_START.join(', ')}`);
+const MOOD_HOSTS = !/^(off|none|0|no)$/i.test(HOST_ROOMS_RAW);
+const mood = new Mood({ log });
+const moodRoom = config.channels[0] || '#batcave';
+log('HOST', MOOD_HOSTS ? 'host mode off at login — she hosts when she feels like it.' : 'host mode off (HOST_ROOMS=off).');
 // Nothing hosts — no welcomes, no 15-person invite batches — until we hold ops
 // in the main room (owner, 2026-11-29: "the bot should wait till it gets op
 // before it can do other things. its getting overloaded").
@@ -1636,6 +1643,9 @@ setInterval(() => {
         return;
     }
     if (hostWaitLogged) { hostWaitLogged = false; log('HOST', 'ops in the main room — hosting.'); }
+    const flip = mood.tick();
+    if (MOOD_HOSTS && flip === 'on') host.on(moodRoom);
+    else if (flip === 'off' && !host.lockedByOwner(moodRoom)) host.off(moodRoom);
     host.tick();
 }, 60000).unref?.();
 fun.enabled = onOff(process.env.FUN_ON || 'on');
@@ -3943,7 +3953,7 @@ function maybeProactiveJoinCallback(nick, chan) {
     if (!nick || isOneOfOurs(nick) || nick.toLowerCase() === currentNick.toLowerCase()) return;
     const n = nick.toLowerCase();
     if (Date.now() - (proactiveReferenced.get(n) || 0) < 60 * 60 * 1000) return;
-    if (Math.random() > PROACTIVE_JOIN_CHANCE) return;
+    if (Math.random() > PROACTIVE_JOIN_CHANCE * mood.chatScale()) return;
     const mem = memoryForPrompt(nick);
     if (!mem) return;                // no memory → nothing to reference
     proactiveReferenced.set(n, Date.now());
@@ -4002,7 +4012,7 @@ function maybeProactiveIdleBreak() {
     if (idleMs < PROACTIVE_IDLE_MS) return;
     const members_here = (members.get(key) || new Set()).size;
     if (members_here < PROACTIVE_IDLE_MIN_PRESENT) return;
-    if (Math.random() > PROACTIVE_IDLE_CHANCE) return;
+    if (Math.random() > PROACTIVE_IDLE_CHANCE * mood.chatScale()) return;
     const quiet = quietestHere(home);
     if (!quiet) return;              // nobody to notice — stay quiet
     const mins = Math.round(quiet.quietMs / 60000);
@@ -7214,6 +7224,7 @@ function handleCommand(chan, nick, message) {
             const sub = (args[0] || 'status').toLowerCase();
             if (sub === 'on') {
                 const st = host.on(chan);
+                if (chanKey(chan) === chanKey(moodRoom)) mood.manual(true);
                 st.ownerOn = st.ownerOn || owner;     // a mod's ,host on does not unlock the owner's
                 reply(`Host mode ON in ${chan}. I greet newcomers, nudge quiet moments with an icebreaker, `
                     + 'invite a few people while the room is talking, and go quiet when the chat flows. '
@@ -7226,6 +7237,7 @@ function handleCommand(chan, nick, message) {
                     break;
                 }
                 host.off(chan);
+                if (chanKey(chan) === chanKey(moodRoom)) mood.manual(false);
                 reply(`Host mode OFF in ${chan}.`);
                 log('HOST', `${nick} turned host mode off in ${chan}`);
             } else {
@@ -8044,6 +8056,22 @@ function handleLine(line) {
             send(`NICK ${currentNick}`);
         }
     }
+    // Who holds voice/ops, kept in step with membership. It was only ever
+    // written, never cleared, so somebody who reconnected still looked voiced
+    // and the bot never voiced them again (test/modecolon.js, 2026-11-30).
+    if (nick && ['JOIN', 'PART', 'QUIT', 'KICK', 'NICK'].includes(command)) {
+        const ev = command;   // a local name on purpose: source-scan tests anchor on the real KICK handler's text
+        const gone = ev === 'KICK' ? String(params[1] || '').replace(/^:/, '') : nick;
+        const room = ev === 'QUIT' || ev === 'NICK' ? '' : chanKey(String(params[0] || '').replace(/^:/, ''));
+        const newNick = ev === 'NICK' ? String(params[0] || '').replace(/^:/, '').toLowerCase() : '';
+        const tail = `|${gone.toLowerCase()}`;
+        for (const k of [...prefixOf.keys()]) {
+            if (!k.endsWith(tail) || (room && !k.startsWith(room + '|'))) continue;
+            const had = prefixOf.get(k);
+            prefixOf.delete(k);
+            if (newNick && had) prefixOf.set(k.slice(0, -tail.length) + '|' + newNick, had);
+        }
+    }
     if (command === 'NICK' && nick) {
         const newNick = (params[0] || '').replace(/^:/, '');
         // Same reasoning as QUIT: whoever picks up the abandoned name has
@@ -8556,8 +8584,12 @@ function handleLine(line) {
 
     // Track our own +o/-o so we know whether actions will actually land.
     if (command === 'MODE' && isOurChannel(tgt)) {
-        const modes = params[1] || '';
-        const targets = params.slice(2);
+        // A lone target arrives as the trailing param — "MODE #c +v :nick",
+        // "MODE #c +o :Dracula" — and the colon is not part of the nick. Kept,
+        // it filed the owner's voice under ":ishu23fx" and hid the bot's OWN
+        // ops from it, so it voiced nobody (live 2026-11-30, test/modecolon.js).
+        const modes = (params[1] || '').replace(/^:/, '');
+        const targets = params.slice(2).map((t) => t.replace(/^:/, ''));
         let adding = true, ti = 0;
         for (const ch of modes) {
             if (ch === '+') { adding = true; continue; }
@@ -9516,7 +9548,13 @@ function handleLine(line) {
         if (addressedToUs(msg)) {
             const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
             const speaker = firstNamed(msg, everyBot);
-            if (!speaker || isMe(speaker)) {
+            // Her mood: in a quiet spell she lets some passing small talk go,
+            // like a person half-watching the room — and spends no AI call on
+            // it. Never an owner, never a question (mood.js).
+            const passes = (!speaker || isMe(speaker))
+                && mood.letPass({ owner: isOwner(nick), question: /\?|^\s*\S+[,:]?\s*(what|why|how|who|where|when|which|can|could|will|would|do|does|did|is|are|kya|kaise|kaun|kyu|kab|kahan)\b/i.test(msg) || requestTarget(msg, nick, tgt) != null });
+            if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
+            if ((!speaker || isMe(speaker)) && !passes) {
                 const askedAt = recentSaid.get(chanKey(tgt))?.length || 0;
                 getAIResponse(msg, nick, tgt).then((r) => {
                     if (!r) return;
