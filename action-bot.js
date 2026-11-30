@@ -1018,7 +1018,10 @@ const DEFAULT_NAMES = [
 ];
 // She is a woman in the room; the AI prompts say so, so replies, flirting and
 // self-references stay consistent with the name and the voice.
-const PERSONA_LINE = 'You are a woman from the US (your voice clips sound American): playful, witty, confident; speak as one (she/her). You understand Hinglish fine. ';
+const PERSONA_LINE = 'You are a woman from the US (your voice clips sound American): playful, witty, confident; speak as one (she/her). You understand Hinglish fine. '
+    // Owner's transcript 2026-11-30: flowery, punny replies to "hi" read as a bot.
+    + 'Text like a normal person in a chatroom: plain words, usually under 15, no poetry, no puns or rhymes for their own sake, '
+    + 'nothing about the night, stars or secrets. "all good, wbu?" beats a clever line. Do not open with their name. ';
 const NICK_POOL = listRaw(process.env.NICK_POOL);
 const nameBank = () => (NICK_POOL.length ? NICK_POOL : DEFAULT_NAMES);
 
@@ -6150,6 +6153,28 @@ function answerCloning(chan, asker, victim) {
  * different nick, "hey dracula" still has to work, or a rename costs the bot
  * every conversation it would have had.
  */
+// Who she is in a conversation with: set when she answers someone, read for
+// their next line. A reply in a live conversation is never "let pass" by her
+// mood, and a follow-up without her name still reaches her — unless it names
+// somebody else in the room, which means they turned to talk to them.
+const CONVO_MS = 2 * 60000;
+const convoWith = new Map();        // nick(lower) -> { chan, at }
+function talkingWith(nick, chan) {
+    const c = convoWith.get(String(nick).toLowerCase());
+    return !!(c && c.chan === chanKey(chan) && Date.now() - c.at < CONVO_MS);
+}
+function inConvo(nick, chan, msg) {
+    if (!talkingWith(nick, chan)) return false;
+    // If the other bot spoke since her answer, the conversation moved on to it.
+    const since = convoWith.get(String(nick).toLowerCase()).at;
+    if ((recentSaid.get(chanKey(chan)) || []).some((e) => e && e.at > since && !isMe(e.nick) && isOneOfOurs(e.nick))) return false;
+    const words = new Set(String(msg).toLowerCase().split(/[^a-z0-9_^|\-]+/).filter((w) => w.length >= 3));
+    const others = [...(members.get(chanKey(chan)) || [])]
+        .map((n) => String(n).replace(/^[~&@%+]+/, '').toLowerCase())
+        .filter((n) => n && !isMe(n) && n !== String(nick).toLowerCase());
+    return !others.some((n) => words.has(n));
+}
+
 function addressedToUs(text) {
     for (const name of new Set([currentNick, config.nick, ...list(process.env.ALSO_ANSWER_TO)])) {
         if (name && addressedTo(text, name)) return true;
@@ -9584,14 +9609,20 @@ function handleLine(line) {
             if (shazam(tgt, nick)) return;
         }
 
-        if (addressedToUs(msg)) {
+        // A conversation carries on without her name in every line, the way
+        // people talk (owner, 2026-11-30: "hi umbra9" ... "how will we do
+        // that" went unanswered until he repeated the name).
+        const followUp = !addressedToUs(msg) && inConvo(nick, tgt, msg);
+        if (followUp) log('INFO', `${nick} is still talking to me — answering without my name`);
+        if (addressedToUs(msg) || followUp) {
             const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
-            const speaker = firstNamed(msg, everyBot);
+            const speaker = followUp ? null : firstNamed(msg, everyBot);
             // Her mood: in a quiet spell she lets some passing small talk go,
             // like a person half-watching the room — and spends no AI call on
             // it. Never an owner, never a question (mood.js).
             const passes = (!speaker || isMe(speaker))
                 && !isMe(String(msg).trim().split(/[\s,:]+/)[0] || '')
+                && !talkingWith(nick, tgt)
                 && mood.letPass({ owner: isOwner(nick), question: /\?|^\s*\S+[,:]?\s*(what|why|how|who|where|when|which|can|could|will|would|do|does|did|is|are|kya|kaise|kaun|kyu|kab|kahan)\b/i.test(msg) || requestTarget(msg, nick, tgt) != null });
             if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
             if ((!speaker || isMe(speaker)) && !passes) {
@@ -9605,7 +9636,7 @@ function handleLine(line) {
                     const line = aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) ? `${nick}: ${r}` : r);
                     // And not in 400ms. An instant answer to everything is a tell
                     // no wording can hide.
-                    setTimeout(() => chatSay(tgt, line),
+                    setTimeout(() => { chatSay(tgt, line); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
                                typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
                 });
             }

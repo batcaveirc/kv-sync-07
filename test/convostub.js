@@ -1,0 +1,14 @@
+// Fake AI for test/convo.js: a different, ordinary line every call (the bot
+// refuses to repeat itself, so a fixed reply would read as "no answer").
+const orig = global.fetch;
+const LINES = ['we wing it, obviously', 'step one: snacks. step two: chaos', 'trust me, it will work out',
+  'honestly no idea, but I am in', 'ask me again after chai'];
+let n = 0;
+global.fetch = async (url, opts) => {
+  if (String(url).includes('api.groq.com')) {
+    const sys = (JSON.parse(opts.body || '{}').messages || []).filter((m) => m.role === 'system').map((m) => m.content).join(' ');
+    const content = /Reply with ONLY compact JSON/i.test(sys) ? '{"action":"none","confident":true,"quote":"","reason":"ok"}' : LINES[n++ % LINES.length];
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content }, finish_reason: 'stop' }] }) };
+  }
+  return orig(url, opts);
+};
