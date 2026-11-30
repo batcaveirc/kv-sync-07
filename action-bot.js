@@ -50,6 +50,7 @@ function nearCommand(cmd) {
 }
 const dailyTopicLib = require('./topic');
 const adultAi = require('./adultai');
+const leakGuard = require('./leakguard');
 const media = require('./media');
 const { Away, note: awayNote } = require('./away');
 const away = new Away();
@@ -1914,7 +1915,22 @@ function mayPostIn(chan) {
     try { if (TRUST_BUS_CHANNEL && k === chanKey(TRUST_BUS_CHANNEL)) return true; } catch (e) { /* not yet */ }
     return false;
 }
+// Last check before the socket: nothing about the bot's plumbing (service
+// notices, keys, error traces, provider status) goes to a room or a non-owner.
+// See leakguard.js. Logged once per reason per 10 minutes, never silent.
+const leakLogged = new Map();
+function leakBlocked(data) {
+    const why = leakGuard.lineLeak(data, (n) => isOwner(n));
+    if (!why) return false;
+    const last = leakLogged.get(why) || 0;
+    if (Date.now() - last > 600000) {
+        leakLogged.set(why, Date.now());
+        log('LEAK', `Blocked an outgoing line (${why}): ${String(data).slice(0, 90)}`);
+    }
+    return true;
+}
 function outboundAllowed(data) {
+    if (leakBlocked(data)) return false;
     if (SPEAK_ANYWHERE) return true;
     const m = /^(?:@\S+ )?(?:PRIVMSG|NOTICE) (#\S+) /.exec(String(data));
     if (!m || mayPostIn(m[1])) return true;
@@ -1980,6 +1996,7 @@ function sendNow(data) {
  */
 function sendIdle(data) {
     if (!socket || !socket.writable) return;
+    if (leakBlocked(data)) return;
     if (tokens > 0 && !outUrgent.length && !outQueue.length && !outIdle.length) {
         tokens -= 1; socket.write(data + '\r\n'); lastTxAt = Date.now(); return;
     }
@@ -2037,7 +2054,7 @@ function sendFront(lines) {
     // bot never answered" from "the answer went somewhere you were not looking",
     // and one log line settles that permanently.
     if (lines.length) log('TX', `${lines.length} line(s): ${String(lines[0]).slice(0, 80)}`);
-    const batch = lines.filter(Boolean);
+    const batch = lines.filter((l) => l && !leakBlocked(l));
     if (!batch.length) return;
     if (tokens > 0 && !outUrgent.length && !outQueue.length) {
         tokens -= 1;
@@ -5872,9 +5889,9 @@ function reportAiHealth() {
     if (!mods.length) return;                       // nobody here yet; try again later
     aiHealthTold = true;
     for (const n of mods) {
-        notice(n, `\x0304[ALERT]\x03 AI moderation is offline (${aiHealth.slice(5, 70)}). `
-            + 'The word filter still stands, but anything it does not list gets through. '
-            + 'Check the Groq key.');
+        notice(n, `\x0304[ALERT]\x03 AI moderation is offline${isOwner(n) ? ` (${aiHealth.slice(5, 70)})` : ''}. `
+            + 'The word filter still stands, but anything it does not list gets through.'
+            + (isOwner(n) ? ' Check the AI keys.' : ''));
     }
 }
 
@@ -6434,7 +6451,7 @@ function handleCommand(chan, nick, message) {
             reply( `Online ${h}h${m}m. Sentient: ${sentientMode ? 'ON' : 'OFF'}. `
                 + `Strict: ${strictNicks ? 'ON' : 'OFF'}. `
                 + `Raidguard: ${raidGuard ? 'ON' : 'OFF'}. Filter: ${badwords.size} words. `
-                + `AI: ${aiHealth === 'ok' ? 'healthy' : aiHealth} (budget ${aiBudgetLeft()}). `
+                + `AI: ${aiHealth === 'ok' ? 'healthy' : (isOwner(nick) ? aiHealth : 'offline')} (budget ${aiBudgetLeft()}). `
                 + `Autoban masks: ${autobanMasks.size}. Ops here: ${opped.has(chanKey(chan)) ? 'yes' : 'NO'}.`);
             break;
         }
@@ -7340,7 +7357,7 @@ function handleCommand(chan, nick, message) {
             }).catch((e) => {
                 log('MEDIA', `${isImg ? 'img' : 'speak'} failed: ${e.message}`);
                 // The owner gets the real reason; everyone else a plain line.
-                reply(e.setup ? `Not set up yet — ${e.message}.`
+                reply(e.setup ? (owner ? `Not set up yet — ${e.message}.` : 'That is not available right now.')
                     : owner ? `It failed: ${String(e.message).slice(0, 220)}`
                     : (isImg ? 'The picture did not come out — try again in a minute.' : 'The voice did not come out — try again in a minute.'));
             });

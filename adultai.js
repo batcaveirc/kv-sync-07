@@ -34,27 +34,9 @@ const PROVIDERS = [
     },
 ];
 
-// A service can answer HTTP 200 with its OWN notice as the "reply" (2026-11-30:
-// Pollinations sent "This model needs a paid balance ... [Top up](https://enter.
-// pollinations.ai/...)" and it was posted in #batcave). Such text is a provider
-// failure, never chat. Every pattern is provider-shaped, so normal chat about
-// "topping up" a phone does not match (test/providernotice.js).
-const NOTICE = [
-    /paid balance/i,
-    /\binsufficient (balance|credits?|funds|quota)\b/i,
-    /\b(this|the) model (needs|requires) (a )?(paid|credit|balance)/i,
-    /if this isn.?t your \w+ account/i,
-    /\b(enter|auth|api)\.pollinations\.ai\b/i,
-    /openrouter\.ai\/(settings|credits)/i,
-    /\b(api key|apikey) (is )?(invalid|missing|required|expired)\b/i,
-    /\brate limit (exceeded|reached)\b/i,
-    /\bquota (exceeded|exhausted)\b/i,
-    /\bupgrade (your|to a) (plan|paid)/i,
-];
-function providerNotice(text) {
-    const t = String(text || '');
-    return NOTICE.some((r) => r.test(t));
-}
+// A service can answer HTTP 200 with its OWN notice as the "reply" (2026-11-30).
+// The patterns live in leakguard.js, shared with the outbound filter.
+const { providerNotice } = require('./leakguard');
 /** Throw (status 402, so callers bench it) when a 200 reply is really a service notice. */
 function guardNotice(name, data) {
     if (providerNotice(data?.choices?.[0]?.message?.content)) {

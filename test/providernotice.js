@@ -2,6 +2,7 @@
 // Pollinations answered HTTP 200 with "This model needs a paid balance ..." and
 // it was posted in #batcave). Tested both ways: real notices are caught,
 // ordinary chat — including chat ABOUT topping up or balances — is not.
+process.env.POLLINATIONS_API_KEY = process.env.POLLINATIONS_API_KEY || 'test';   // adultChat skips keyless providers
 const ai = require('../adultai');
 let f = 0;
 const c = (n, ok) => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${n}`); };
