@@ -119,7 +119,10 @@ c('generated line is scrubbed for self-reference (last-line defence)',
 c('proactive respects AI budget (reserves ≥30 remaining for moderation)',
   /aiBudgetNum\(\) <= 30/.test(src));
 c('proactive reserves budget BEFORE the AI call (no double-fire on slow calls)',
-  src.indexOf('lastProactiveAt = Date.now();') < src.indexOf('await generateProactiveLine'));
+  // lastIndexOf: auto voice (2026-11-29) also calls generateProactiveLine,
+  // earlier in the file; the proactive path's call is the last one.
+  src.indexOf('lastProactiveAt = Date.now();') < src.lastIndexOf('await generateProactiveLine')
+  && src.indexOf('lastProactiveAt = Date.now();') > src.indexOf('autoVoiceTick'));
 c('proactive delays the say() by 2-6s so it reads like typing',
   /2000 \+ Math\.floor\(Math\.random\(\) \* 4000\)/.test(src));
 c('self-restart dispatcher is wired to shutdown()',
