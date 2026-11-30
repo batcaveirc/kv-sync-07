@@ -109,16 +109,15 @@ async function probe(f = fetch) {
             out.push(`Cloudflare token: ${r.ok ? (j?.result?.status || 'ok') : `HTTP ${r.status}`}`);
         } catch (e) { out.push(`Cloudflare: ${e.message}`); }
     }
-    const key = process.env.GROQ_API_KEY || process.env.GROQ_API_KEY_2;
-    if (key) {
+    for (const [i, key] of groqKeys().entries()) {
         try {
             const r = await f('https://api.groq.com/openai/v1/audio/speech', {
                 method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({ model: VOICE_MODEL, voice: VOICE, input: 'ok', response_format: 'wav' }),
             });
             const why = r.ok ? 'OK' : `HTTP ${r.status} ${(typeof r.text === 'function' ? await r.text().catch(() => '') : '').slice(0, 90)}`;
-            out.push(`Groq voice: ${why}`);
-        } catch (e) { out.push(`Groq voice: ${e.message}`); }
+            out.push(`Groq voice, key ${i + 1}: ${why}`);
+        } catch (e) { out.push(`Groq voice, key ${i + 1}: ${e.message}`); }
     }
     return out;
 }
@@ -142,18 +141,31 @@ async function image(prompt, f = fetch) {
     return upload(Buffer.from(b64, 'base64'), 'img.jpg', f);
 }
 
+// Every Groq key we hold, in order. Voice needs the Orpheus terms accepted by
+// the org that OWNS a key; the bots' keys can come from different accounts
+// (2026-11-30: all of them answered chat, none answered speech), so voice tries
+// each key rather than giving up on the first.
+function groqKeys() {
+    return [...new Set([process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2, process.env.GROQ_API_KEY1]
+        .map((k) => String(k || '').trim()).filter(Boolean))];
+}
+
 async function voice(text, f = fetch) {
-    const key = process.env.GROQ_API_KEY || process.env.GROQ_API_KEY_2;
-    if (!key) throw Object.assign(new Error('voice is not set up (Groq key missing)'), { setup: true });
-    const res = await f('https://api.groq.com/openai/v1/audio/speech', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: VOICE_MODEL, voice: VOICE, input: String(text).slice(0, 200), response_format: 'wav' }),
-    });
-    if (!res.ok) {
+    const keys = groqKeys();
+    if (!keys.length) throw Object.assign(new Error('voice is not set up (Groq key missing)'), { setup: true });
+    let res = null; const errs = [];
+    for (const [i, key] of keys.entries()) {
+        res = await f('https://api.groq.com/openai/v1/audio/speech', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: VOICE_MODEL, voice: VOICE, input: String(text).slice(0, 200), response_format: 'wav' }),
+        });
+        if (res.ok) break;
         const body = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
-        throw Object.assign(new Error(`Groq voice HTTP ${res.status} ${body.slice(0, 120)}`), { status: res.status });
+        errs.push(`key ${i + 1}: HTTP ${res.status} ${body.slice(0, 90)}`);
+        res = null;
     }
+    if (!res) throw Object.assign(new Error(`Groq voice refused on every key — ${errs.join(' | ')}`), { status: 400 });
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 100) throw new Error('Groq returned no audio');
     return upload(buf, 'voice.wav', f);
