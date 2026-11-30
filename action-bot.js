@@ -1854,6 +1854,12 @@ function drainChanServ() {
 }
 
 function send(data) {
+    // Every INVITE we send counts as an invitation for voice, whichever feature
+    // sent it. Host mode's recruiter sent its own and never recorded them, so
+    // its invitees (subNchubby_f35, live 2026-11-30 08:21) were held back as
+    // uninvited a minute later.
+    const inv = /^INVITE (\S+) (#\S+)/i.exec(String(data));
+    if (inv) noteInvite(inv[2], inv[1], currentNick);
     if (/^PRIVMSG ChanServ /i.test(String(data))) {
         if (csQueue.length >= 300) { log('ERR', 'ChanServ queue full — dropping a ChanServ command.'); return; }
         csQueue.push(data);

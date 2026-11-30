@@ -203,6 +203,25 @@ srv.listen(0, '127.0.0.1', async () => {
     c('voiced again', out.some((l) => /^MODE #batcave \+v jioguest_/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | ') || '(nothing)');
     c('and kept', !out.some((l) => /^MODE #batcave -v jioguest_/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | '));
 
+    // Live 2026-11-30 08:21: DarkClaw's own host-mode batch invited
+    // subNchubby_f35, then held them back as uninvited. Her own ,host invite.
+    console.log('\n— somebody the bot invited herself (host mode) —');
+    out.length = 0;
+    // Any INVITE she sends goes through send(); ,letin is the simplest way to
+    // make her send one here. The recruiter (host mode) uses the same bot.send.
+    sock.write(':boss!b@h PRIVMSG #batcave :,letin hostguest\r\n');
+    await wait(4000);
+    const sentInv = out.map((l) => /^INVITE (\S+) #batcave/.exec(l)).filter(Boolean).map((m) => m[1]);
+    c('(setup) she sent an invitation', sentInv.length > 0, out.filter((l) => /INVITE|recruit/i.test(l)).join(' | ') || '(no INVITE sent)');
+    if (sentInv.length) {
+        const who = sentInv[0];
+        out.length = 0;
+        sock.write(`:${who}!webchat@qq.rr.${GUARDED} JOIN #batcave * :real\r\n`);
+        await wait(9000);
+        c('her own invitee is voiced', out.some((l) => new RegExp(`^MODE #batcave \\+v ${who}$`).test(l)), out.filter((l) => l.includes(who)).join(' | ') || '(nothing)');
+        c('and kept', !out.some((l) => new RegExp(`^MODE #batcave -v ${who}$`).test(l)), out.filter((l) => l.includes(who)).join(' | '));
+    }
+
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();
     console.log(f ? `\n${f} FAILED` : '\nALL PASS');
