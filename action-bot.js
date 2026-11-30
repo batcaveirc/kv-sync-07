@@ -1757,7 +1757,16 @@ setInterval(() => {
     // alternates now (see there); this is only the reporting.
     if (outQueue.length > 150 && Date.now() - lastQueueGripe > 300000) {
         lastQueueGripe = Date.now();
-        log('WARN', `Outbound backlog: ${outQueue.length} normal, ${outUrgent.length} urgent. `
+        // Say WHAT is queued (2026-11-30): the count alone could not tell a
+        // startup burst of invites from a sweep of MODEs, so the cause stayed a guess.
+        const kinds = {};
+        for (const l of outQueue) {
+            const w = String(l).split(' ');
+            const k = /^(PRIVMSG|NOTICE)$/i.test(w[0]) ? `${w[0]} ${String(w[1] || '').startsWith('#') ? w[1] : '<nick>'}` : w[0];
+            kinds[k] = (kinds[k] || 0) + 1;
+        }
+        const top = Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k}×${v}`).join(', ');
+        log('WARN', `Outbound backlog: ${outQueue.length} normal, ${outUrgent.length} urgent — mostly ${top}. `
             + 'Replies are arriving late. Something is generating more than the server accepts.');
     }
 }, REFILL_MS);
