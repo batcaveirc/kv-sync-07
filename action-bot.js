@@ -26,7 +26,7 @@ const { style: styleLine } = require('./style');
 // easier to type than "!!" and "$"). A command is the prefix followed by a
 // letter, so ",,," or ", anyway" stays ordinary chat.
 const PREFIX = process.env.CMD_PREFIX || ',';
-const isCommand = (m) => String(m).startsWith(PREFIX) && /^[a-z]/i.test(String(m).slice(PREFIX.length));
+const isCommand = (m) => String(m).startsWith(PREFIX) && /^[a-z0-9]/i.test(String(m).slice(PREFIX.length));   // ,8ball starts with a digit
 // Every command name this file answers, for "did you mean" on a near miss.
 const CMD_NAMES = [...new Set([...require('fs').readFileSync(__filename, 'utf8')
     .matchAll(/^\s*case '([a-z0-9]+)':/gm)].map((m) => m[1]))];
@@ -1470,6 +1470,38 @@ const host = new Host({
     aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 10,
     inviteBatch: Number(process.env.HOST_INVITE_BATCH) || 15,
 });
+// Auto voice: now and then a witty line to someone talking, as a voice clip.
+const { AutoVoice } = require('./autovoice');
+const autoVoice = new AutoVoice();
+let autoVoiceBusy = false;
+async function autoVoiceTick() {
+    const room = config.channels[0];
+    if (!room || autoVoiceBusy || !opped.has(chanKey(room))) return;
+    const here = new Set([...(members.get(chanKey(room)) || [])].map((n) => n.toLowerCase()));
+    const target = autoVoice.pick((n) => !here.has(n.toLowerCase()) || isOwner(n) || isOneOfOurs(n) || isMe(n)
+        || recruiter.unwelcome(n) === 'underage' || /serv$|^chanbot$|^cloudbot$/i.test(n));
+    if (!target) return;
+    autoVoiceBusy = true;
+    try {
+        let line = '';
+        try { line = aiRateOk() ? String(await generateProactiveLine(autoVoice.prompt(target.nick, target.said)) || '') : ''; } catch (e) { line = ''; }
+        line = line.replace(/["“”]/g, '').trim();
+        if (!line || line.length > 160 || !line.toLowerCase().includes(target.nick.toLowerCase())) line = autoVoice.canned(target.nick);
+        const url = await media.voice(line);
+        // Still here, and nobody of ours spoke while it was being made.
+        if (![...(members.get(chanKey(room)) || [])].some((n) => n.toLowerCase() === target.nick.toLowerCase())) return;
+        autoVoice.sentTo(target.nick);
+        send(`PRIVMSG ${room} :🔊 ${target.nick} ${url}`);
+        autoVoice.note(currentNick, '🔊', true);
+        log('INFO', `auto voice to ${target.nick}: ${line.slice(0, 80)}`);
+    } catch (e) {
+        // Once, not every tick: the usual cause is Groq's voice terms not accepted.
+        if (!autoVoice.failedLogged) { autoVoice.failedLogged = true; log('ERR', `auto voice failed: ${e.message}`); }
+        autoVoice.sentTo('');                 // back off a full gap rather than retrying every tick
+    } finally { autoVoiceBusy = false; }
+}
+setInterval(() => { autoVoiceTick().catch(() => {}); }, 3 * 60000).unref?.();
+
 // On from the moment it logs in (owner, 2026-11-29: "host modes should be
 // automatically on when the bots first log in"), in the main room. HOST_ROOMS
 // names other rooms, or "off" keeps it off until ,host on.
@@ -9075,6 +9107,9 @@ function handleLine(line) {
         // current timestamp, shazam would remove somebody for a line they
         // typed on Saturday.
         rememberSaid2(tgt, nick, msg);
+        if (chanKey(tgt) === chanKey(config.channels[0] || '')) {
+            autoVoice.note(nick, msg, isOneOfOurs(nick) || isMe(nick));
+        }
         // Phase 3: per-user memory, used in AI replies so "how's that injury?"
         // can be answered from what they said days ago. Capture from every room
         // this bot is in (home + emoji room + games), tagged by that room.

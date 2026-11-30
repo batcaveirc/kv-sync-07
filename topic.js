@@ -41,6 +41,41 @@ function istDay(ms = Date.now()) {
 // fully styled, the topic ran to 518. So the styling steps down until it fits.
 const TOPIC_MAX_BYTES = Math.max(120, Number(process.env.TOPIC_MAX_BYTES) || 300);
 
+// The "welcome board" style (owner, 2026-11-29, modelled on the emoji room's
+// topic): a greeting, two house rules, the 18+ note, a couple of the room's
+// Discord emoji. Every other day, a different combination each time, and only
+// ONE short phrase in a fancy font and one in colour so it still fits.
+const WELCOMES = Object.freeze([
+    'Welcome to the night shift', 'Welcome to the Inner Circle', 'Pull up a chair, the bats are awake',
+    'You found the cave — stay a while', 'Lights low, vibes high', 'The cave is open, come in',
+    'Welcome home, night owls', 'Late-night lounge is open',
+]);
+const RULES = Object.freeze([
+    'Judged by actions, not your name', 'No spam or ads', 'No harassment, no drama',
+    'Be respectful to all', 'Flirt nicely, take no for an answer', 'Say hi, someone will answer',
+    'Keep it fun, keep it kind', 'DMs only with permission',
+]);
+const MOJI = Object.freeze([':skeletonblobparty:', ':d-nonono:', ':acid-cat:', ':memeduckwalk:',
+    ':parrot:', ':patrickseaweeddance:']);
+const COLORS = ['04', '06', '07', '10', '12', '13'];
+const at = (arr, n) => arr[Math.abs(n) % arr.length];
+
+function welcomeTopic(day, font, tag, maxBytes) {
+    const n = day.index;
+    const w = at(WELCOMES, n * 7 + 3);
+    const r1 = at(RULES, n * 5), r2 = at(RULES, n * 5 + 3);
+    const m = [at(MOJI, n), at(MOJI, n * 3 + 1)].filter((x, i, a) => a.indexOf(x) === i).join(' ');
+    const col = (t) => `\x03${at(COLORS, n)}${t}\x03`;
+    const fancy = (t) => style(t, { font, color: null, runWords: 4 });
+    const build = (useFancy, useMoji) => `🦇 \x02${useFancy ? fancy('The BatCave') : 'The BatCave'}\x02 ✦ ${day.label} ✦ `
+        + `${useFancy ? fancy(w) : w} | ⚖ ${col(r1)} | ${r2} | 🔞 18+ ${useMoji ? '| ' + m + ' ' : ''}✦ ${tag},help`;
+    for (const [a, b] of [[1, 1], [1, 0], [0, 1], [0, 0]]) {
+        const t = build(a, b);
+        if (Buffer.byteLength(t) <= maxBytes) return t;
+    }
+    return '';
+}
+
 /** Today's topic text. The plain date label is kept so a restart can recognise it. */
 // opts.nsfw: the room's NSFW switch, shown as a plain "NSFW on/off" so people
 // know — the switch itself never rewrites the topic (owner, 2026-11-29).
@@ -48,6 +83,11 @@ function dailyTopic(ms = Date.now(), maxBytes = TOPIC_MAX_BYTES, opts = {}) {
     const tag = opts.nsfw === undefined ? '' : `NSFW ${opts.nsfw ? 'on' : 'off'} ✦ `;
     const day = istDay(ms);
     const font = fontOfDay(new Date(ms + IST_MS));
+    // Alternate days: the welcome board; the others: theme + question.
+    if (opts.style !== 'question' && (opts.style === 'welcome' || day.index % 2 === 1)) {
+        const t = welcomeTopic(day, font, tag, maxBytes);
+        if (t) return t;
+    }
     const theme = DAY_THEMES[day.weekday];
     const q = QUESTIONS[day.index % QUESTIONS.length];
     const f = (t, on) => (on ? style(t, { font, color: null }) : t);
