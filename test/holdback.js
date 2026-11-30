@@ -181,6 +181,17 @@ srv.listen(0, '127.0.0.1', async () => {
     c('an invited guest is voiced', out.some((l) => /^MODE #batcave \+v guest7/.test(l)),
       out.filter((l) => /guest7/.test(l)).join(' | ') || '(not voiced)');
 
+    // Live 2026-11-30 08:15: "Holly96 gives voice to boyingirlywear" then
+    // "takes voice" six seconds later — invited by Andromeda, on the guarded range.
+    console.log('\n— invited by the other bot, from the guarded range —');
+    out.length = 0;
+    sock.write(':Vesper94!a@Keeping.The.Night.Company INVITE jioguest #batcave\r\n');
+    await wait(500);
+    sock.write(`:jioguest!webchat@ab12.cd34.${GUARDED} JOIN #batcave * :real\r\n`);
+    await wait(9000);
+    c('voiced', out.some((l) => /^MODE #batcave \+v jioguest/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | '));
+    c('and NOT taken back', !out.some((l) => /^MODE #batcave -v jioguest/.test(l)), out.filter((l) => /jioguest/.test(l)).join(' | '));
+
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();
     console.log(f ? `\n${f} FAILED` : '\nALL PASS');

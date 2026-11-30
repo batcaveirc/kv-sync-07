@@ -1121,6 +1121,10 @@ function guardArrival(chan, nick) {
     if (isTrusted(nick) || isAdmin(nick) || isOwner(nick) || isOneOfOurs(nick)) return false;
     if (isRegistered(nick)) return false;
     if (vouchedFor.has(String(nick).toLowerCase())) return false;
+    // Invited counts here too (owner 2026-11-30: "they invited them and taking
+    // voices ?"). deservesVoice() voiced an invited Jio arrival at join and this
+    // check, which ignored invitations, took it back six seconds later.
+    if (wasInvited(nick)) return false;
     return holdBack(chan, nick, 'unregistered, on a range this room has been attacked from',
                     { tellThem: true, notable: true });
 }
