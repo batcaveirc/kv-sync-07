@@ -7803,7 +7803,11 @@ function handleLine(line) {
     if (line.startsWith(':')) { const p = line.split(' '); prefix = p[0]; command = p[1]; params = p.slice(2); }
     else { const p = line.split(' '); command = p[0]; params = p.slice(1); }
     const nick = (prefix.match(/^:(\S+?)!/) || [])[1] || '';
-    const tgt = params[0] || '';
+    // The server sends "PART :#batcave" — a colon before the room (probed live
+    // 2026-11-30). Without stripping it, PART removed people from a room called
+    // ":#batcave" and they stayed in #batcave's member list for hours: clips and
+    // icebreakers kept going to people who had left (Rubina, anu_49).
+    const tgt = String(params[0] || '').replace(/^:/, '');
     const msg = params.slice(1).join(' ').replace(/^:/, '');
 
     if (command === '433') {                 // nick in use → take a temp nick so we can finish registering
