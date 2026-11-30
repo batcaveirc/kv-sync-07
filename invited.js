@@ -41,13 +41,19 @@ class InvitedList {
         if (this.entries.length !== before) this.dirty = true;
     }
 
-    /** An invitation was seen. A repeat refreshes it. */
-    note(nick, by = '') {
+    /**
+     * An invitation was seen. A repeat refreshes it. `vouched` marks a
+     * moderator's decision (their +v, or voice kept from before a restart),
+     * which outranks the automatic voice rules (Guest, under-18, VPN).
+     */
+    note(nick, by = '', vouched = false) {
         const n = String(nick || '').toLowerCase();
         if (!n) return;
         const old = this.entries.find((e) => e.n === n);
         this.entries = this.entries.filter((e) => e !== old);
-        this.entries.push({ n, h: old ? old.h : '', by: String(by).slice(0, 30), at: this._now() });
+        const e = { n, h: old ? old.h : '', by: String(by).slice(0, 30), at: this._now() };
+        if (vouched || (old && old.v)) e.v = 1;
+        this.entries.push(e);
         this.dirty = true;
         this.prune();
     }
@@ -67,6 +73,14 @@ class InvitedList {
         const h = hostPart(userHost);
         const cutoff = this._now() - MAX_AGE_MS;
         return this.entries.some((e) => (e.at || 0) >= cutoff && (e.n === n || (h && e.h && e.h === h)));
+    }
+
+    /** A moderator vouched for them (by nick, or by the host we saw them on). */
+    vouched(nick, userHost = '') {
+        const n = String(nick || '').toLowerCase();
+        const h = hostPart(userHost);
+        const cutoff = this._now() - MAX_AGE_MS;
+        return this.entries.some((e) => e.v && (e.at || 0) >= cutoff && (e.n === n || (h && e.h && e.h === h)));
     }
 
     toJSON() { return JSON.stringify(this.entries); }

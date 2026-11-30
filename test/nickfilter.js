@@ -23,10 +23,12 @@ const normalize = (x) => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
 const list = () => [];
 const severeWords = new Set(['shit', 'fuck', 'randi', 'bhosdi', 'chutiya', 'madarchod']);
 const badwords = new Set(['shit', 'damn', 'bitch', 'gandu']);
+// roomguard: the nick-only word list badNick() consults since 2026-11-30.
+const roomguard = require('../roomguard');
 const [badNick, standsOut] = new Function(
-    'normalize', 'list', 'severeWords', 'badwords', 'process',
+    'normalize', 'list', 'severeWords', 'badwords', 'process', 'roomguard',
     `${fn}; return [badNick, standsOut];`,
-)(normalize, list, severeWords, badwords, { env: {} });
+)(normalize, list, severeWords, badwords, { env: {} }, roomguard);
 
 console.log('— must NOT catch: real people in this room —');
 // Every one of these is a name somebody actually uses, or the shape of one.

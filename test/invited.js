@@ -24,6 +24,13 @@ const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FA
     const old = new InvitedList({ now: () => t, load: () => saved[0] });
     c('invitations expire after 30 days', !old.has('subNchubby_f35') && old.size === 0);
 
+    const v = new InvitedList({ now: () => 5 });
+    v.note('plain', 'Natalie86');
+    v.note('modpick', 'Vikram', true);
+    c('an invitation is not a moderator vouch', !v.vouched('plain') && v.has('plain'));
+    c('a moderator vouch is', v.vouched('modpick'));
+    v.note('modpick', 'Vesper94');
+    c('a later plain invite does not erase the vouch', v.vouched('modpick'));
     const bad = new InvitedList({ load: () => 'not json', log: () => {} });
     c('a corrupt saved value does not crash the bot', bad.size === 0);
     c('nothing is written when nothing changed', (await b.flush()).skipped === true);

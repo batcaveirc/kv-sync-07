@@ -563,6 +563,7 @@ const invitedHere = new Map();     // nick(lower) -> {chan, by, at}
 // ...and remembered across restarts and reconnects (invited.js): saved to the
 // private INVITED variable, matched by nick or by the host they first joined from.
 const { InvitedList } = require('./invited');
+const roomguard = require('./roomguard');
 const invitedList = new InvitedList({
     load: () => process.env.INVITED || '',
     save: githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'INVITED' }),
@@ -600,6 +601,30 @@ function noteInvite(chan, who, by) {
     if (!who) return;
     invitedHere.set(String(who).toLowerCase(), { chan, by: by || 'us', at: Date.now() });
     invitedList.note(who, by || 'us');
+}
+// A nick showing an age under 18: the owners are told privately, once per name
+// per run. 'strong' (f16, 15yo) always; 'weak' (Aastha15) only for somebody
+// unregistered, untrusted and uninvited — regulars carry rotating numbers.
+const ageAlerted = new Set();
+function ageAlert(chan, nick) {
+    const kind = roomguard.under18(nick);
+    if (!kind || isOneOfOurs(nick) || isTrusted(nick)) return;
+    if (kind === 'weak' && (isRegistered(nick) || wasInvited(nick) || isModVouched(nick))) return;
+    const stem = String(nick).toLowerCase().replace(/[^a-z]/g, '');
+    if (ageAlerted.has(stem)) return;
+    ageAlerted.add(stem);
+    log('MOD', `Age check: ${nick} in ${chan} — nick ${kind === 'strong' ? 'shows' : 'may show'} an age under 18.`);
+    for (const o of config.owners) {
+        notice(o, `\x0304[AGE]\x03 \x02${nick}\x02 in ${chan}: the nick ${kind === 'strong' ? 'shows' : 'may show'} an age under 18`
+            + `${kind === 'strong' ? ' — not voiced' : ''}. Please check them; this is an 18+ room.`);
+    }
+}
+function isModVouched(who) {
+    const k = String(who).toLowerCase();
+    return vouchedFor.has(k) || invitedList.vouched(k, hostOf.get(k) || '');
+}
+function autoVoiceBlockFor(who) {
+    return roomguard.autoVoiceBlock(who, hostOf.get(String(who).toLowerCase()) || '', list(process.env.DATACENTER_HOSTS));
 }
 function wasInvited(who) {
     const k = String(who).toLowerCase();
@@ -1412,7 +1437,28 @@ const guardian = new Guardian({
 });
 const retort = new Retort({ enabled: !/^(0|off|false|no)$/i.test(process.env.RETORT || 'on') });
 const fun = new Fun(bot, (c) => game.isGameChannel(c));
-const recruiter = new Recruiter(bot, {
+// Host mode and ,recruit invite one at a time (owner, 2026-11-30: fifteen
+// "Emily91 invited …" lines landed in five seconds mid-conversation — the server
+// shows every INVITE to the room's ops). A person's own invite (,letin) is
+// still instant; only the recruiter's go through this queue.
+const INVITE_GAP_MS = Math.max(3000, Number(process.env.INVITE_GAP_SEC || 20) * 1000);
+const inviteQueue = [];
+let inviteTimer = null;
+function drainInvites() {
+    inviteTimer = null;
+    const line = inviteQueue.shift();
+    if (!line) return;
+    send(line);
+    if (inviteQueue.length) inviteTimer = setTimeout(drainInvites, INVITE_GAP_MS);
+}
+function queueInvite(line) {
+    if (inviteQueue.length >= 40) { log('WARN', 'Invite queue full — dropping an invitation.'); return; }
+    inviteQueue.push(line);
+    if (!inviteTimer) inviteTimer = setTimeout(drainInvites, inviteQueue.length === 1 ? 0 : INVITE_GAP_MS);
+}
+const pacedBot = { ...bot, send: (l) => (/^INVITE /i.test(String(l)) ? queueInvite(l) : send(l)) };
+Object.defineProperty(pacedBot, 'nick', { get: () => currentNick });
+const recruiter = new Recruiter(pacedBot, {
     membersOf: (c) => [...(members.get(chanKey(c)) || [])],
     prefixOf: (c, n) => prefixIn(c, n),
     get homeChannel() { return config.channels[0]; },
@@ -2356,6 +2402,11 @@ function isForfeited(nick) {
  * every hard bug. Now it says so, and ,info repeats it on demand.
  */
 function voiceReason(nick, chan) {
+    if (chan && moderatedRooms.has(chanKey(chan)) && !isRegistered(nick) && !isModVouched(nick)
+            && !isTrusted(nick) && !isAdmin(nick) && !isOwner(nick)) {
+        const block = autoVoiceBlockFor(nick);
+        if (block) return { ok: false, why: block };
+    }
     const until = serving.get(`${chanKey(chan)}|${nick.toLowerCase()}`);
     if (until && Date.now() < until) {
         return { ok: false, why: `serving a devoice for ${Math.ceil((until - Date.now()) / 60000)}m` };
@@ -2410,10 +2461,15 @@ function deservesVoice(nick, chan) {
     // knows. Nobody is removed and nothing is said in the room; a moderator sees
     // the hold and can undo it with one command.
     if (chan && moderatedRooms.has(chanKey(chan))) {
-        if (!HOLD_UNINVITED) return true;
         // The people who run the room, before any test meant for newcomers.
         if (isTrusted(nick) || isAdmin(nick) || isOwner(nick) || isOneOfOurs(nick)) return true;
+        // A moderator's decision outranks every automatic rule below.
+        if (isModVouched(nick)) return true;
         if (isRegistered(nick)) return true;
+        // Guest####, an under-18 nick, a datacenter/VPN address: no AUTOMATIC
+        // voice, even if invited (roomguard.js, 2026-11-30). A mod can still voice.
+        if (autoVoiceBlockFor(nick)) return false;
+        if (!HOLD_UNINVITED) return true;
         if (wasInvited(nick)) return true;
         if (vouchedFor.has(String(nick).toLowerCase())) return true;
         if (hostIsHome(nick)) return true;
@@ -2683,6 +2739,9 @@ function badNick(nick) {
     const n = normalize(nick).replace(/\s+/g, '');
     // Names the room knows are fine, whatever they happen to contain.
     if (list(process.env.NICK_ALLOW).some((a) => a && raw === String(a).toLowerCase())) return null;
+    // Incest / religion-baiting / solicitation wording (roomguard.js, 2026-11-30).
+    const bait = roomguard.nickBait(nick);
+    if (bait) return bait;
     for (const w of severeWords) {
         if (!w) continue;
         if (w.length >= 6 && n.includes(w)) return w;
@@ -5555,6 +5614,26 @@ function factsForPrompt(prompt, chan, asker) {
     return out.length ? ('FACTS YOU KNOW RIGHT NOW (prefer these over any guess):\n' + out.join('\n')) : '';
 }
 
+// "Emily91 roast TheRealestTee" — a request ABOUT someone else in the room.
+// The prompt says "reply TO the speaker", so the model roasted the owner who
+// asked and then denied it (2026-11-30). Name the target explicitly, and make
+// the reply say their name or drop it.
+const AIM_VERBS = 'roast|tease|diss|burn|insult|troll|compliment|praise|flirt with|hug|cheer up|motivate';
+const aimedReplies = new Set();
+function requestTarget(text, who, chan) {
+    const m = new RegExp(`^(?:please\\s+|pls\\s+)?(${AIM_VERBS})\\s+@?([^\\s,.!?:]+)`, 'i').exec(String(text || '').trim());
+    if (!m) return null;
+    const want = m[2].toLowerCase();
+    if (want === String(who).toLowerCase() || want === 'me' || isMe(want)) return null;
+    const here = [...(members.get(chanKey(chan || '')) || new Set())].find((n) => n.toLowerCase() === want);
+    return here ? { verb: m[1].toLowerCase(), target: here } : null;
+}
+/** "nick: reply", unless the reply was aimed at somebody else — then it names them itself. */
+function addressLine(nick, r) {
+    if (aimedReplies.has(r)) { aimedReplies.delete(r); return r; }
+    return `${nick}: ${r}`;
+}
+
 // --- Witty AI reply (for mentions when sentient mode is off) ---
 async function getAIResponse(prompt, who, chan, opts = {}) {
     if (!config.groqKey && !config.geminiKey && !config.pollinationsKey) return null;
@@ -5630,6 +5709,9 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             + 'asking "is it X?" does not make X correct. Caving to the guess makes you '
             + 'useless. (You told a riddle whose answer was "a map"; someone asked "is '
             + 'it chocolate?" and you said yes. Never do that — the answer was a map.)\n'
+            + 'OWN YOUR MISTAKES. If one of your own lines above (marked "you") was wrong or '
+            + 'aimed at the wrong person, admit it in a few words and fix it. Never deny what '
+            + 'your own lines show.\n'
             + 'VIKRAM runs this room (IRC alias "Vampire"); you are old friends. Never '
             + 'call him your creator or say anyone made you. When he talks to you, be '
             + 'warm and take his word as the room\'s word. Never moderate him, never '
@@ -5715,6 +5797,12 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
     const askText = (mine ? prompt.replace(new RegExp(`^\\s*(?:${mine})\\s*[:,]?\\s*`, 'i'), '') : prompt).trim()
         || prompt;
     if (opts.note) messages.push({ role: 'system', content: opts.note });
+    const aim = requestTarget(askText, who, chan);
+    if (aim) {
+        messages.push({ role: 'system', content:
+            `${who} is asking you to ${aim.verb} ${aim.target}. Aim it at ${aim.target} ONLY: `
+            + `start with "${aim.target}," and talk to ${aim.target}. Do NOT ${aim.verb} ${who}.` });
+    }
     messages.push({ role: 'user', content: `${who}: ${askText}` });
     try {
         const body = {
@@ -5746,8 +5834,17 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             log('AI', `No usable reply for ${who} (${r.why}) — staying quiet.`);
             return null;
         }
+        if (aim && !r.text.toLowerCase().includes(aim.target.toLowerCase())) {
+            log('AI', `Asked to ${aim.verb} ${aim.target}, but the reply missed them — asking once more.`);
+            r = shape(await ask());
+            if (!r.text || !r.text.toLowerCase().includes(aim.target.toLowerCase())) {
+                log('AI', `Still not aimed at ${aim.target} — staying quiet rather than hitting the wrong person.`);
+                return null;
+            }
+        }
         if (r.why) log('AI', `Reply to ${who} shaped: ${r.why}.`);
         const out = r.text;
+        if (aim) aimedReplies.add(out);
         // Repetition is the loudest tell and the one no prompt fixes: the same
         // clever line twice is worse than a dull one once. Saying nothing is a
         // perfectly human thing to do, so that is the fallback.
@@ -6118,7 +6215,7 @@ function voiceSweep(ch) {
                 if (Date.now() - (ourJoinAt.get(chanKey(ch)) || 0) < STARTUP_ADOPT_MS
                         && !arrivedSinceUs.has(`${chanKey(ch)}|${k}`)) {
                     vouchedFor.set(k, Date.now());
-                    invitedList.note(n, 'voiced-before-restart');
+                    invitedList.note(n, 'voiced-before-restart', true);
                     invitedList.arrived(n, hostOf.get(k) || '');
                     log('MOD', `${n} already had voice in ${ch} when I joined — kept and remembered.`);
                     continue;
@@ -8633,7 +8730,7 @@ function handleLine(line) {
                     // with the invitations so it survives restarts and reconnects.
                     const wasHeld = heldBack.delete(skey);
                     vouchedFor.set(who.toLowerCase(), Date.now());
-                    invitedList.note(who, nick);
+                    invitedList.note(who, nick, true);
                     invitedList.arrived(who, hostOf.get(who.toLowerCase()) || '');
                     log('MOD', `${nick} voiced ${who} in ${tgt} — ${wasHeld ? 'hold released' : 'remembered as vouched'}.`);
                 }
@@ -9059,6 +9156,7 @@ function handleLine(line) {
                 const stillHere = [...(members.get(chanKey(c)) || new Set())]
                     .some((m) => m.toLowerCase() === nick.toLowerCase());
                 if (!stillHere) return;
+                ageAlert(c, nick);
                 if (guardArrival(c, nick)) return;          // already held, and told
                 if (!moderatedRooms.has(chanKey(c))) return;
                 if (deservesVoice(nick, c)) return;
@@ -9330,7 +9428,7 @@ function handleLine(line) {
                 if (!speaker || isMe(speaker)) {
                     getAIResponse(msg, nick, tgt).then((r) => {
                         if (!r) return;
-                        setTimeout(() => chatSay(tgt, `${nick}: ${r}`),
+                        setTimeout(() => chatSay(tgt, addressLine(nick, r)),
                                    typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
                     });
                 }
@@ -9407,7 +9505,7 @@ function handleLine(line) {
                     // room can tell who is being answered. "nick: " on every line
                     // is something no person types.
                     const since = (recentSaid.get(chanKey(tgt)) || []).slice(askedAt);
-                    const line = needsName(since, nick) ? `${nick}: ${r}` : r;
+                    const line = aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) ? `${nick}: ${r}` : r);
                     // And not in 400ms. An instant answer to everything is a tell
                     // no wording can hide.
                     setTimeout(() => chatSay(tgt, line),

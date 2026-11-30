@@ -182,7 +182,9 @@ const FEM_MARK = /(^|[^a-z0-9])f([^a-z0-9]|$)/i;
 // Nicks the room's own AKICK list would reject on sight. Mirrors the patterns
 // set on ChanServ — keep the two in step, or the recruiter will keep inviting
 // people the channel instantly bans.
-const UNWELCOME = ['horny', 'slut', 'whore', 'milf', 'incest', 'porn', 'nangi',
+// 'f2f' (meet face to face) and 'openminded' were invited by host mode on
+// 2026-11-30 ("Sushma24_f2f", "F-40-Open-minded"): solicitation euphemisms.
+const UNWELCOME = ['f2f', 'openminded', 'horny', 'slut', 'whore', 'milf', 'incest', 'porn', 'nangi',
     'chudai', 'bhosdi', 'madarchod', 'gaand', 'chudwao', 'bitch', 'cuck', 'randi',
     'lund', 'paid', 'cam4', 'f4m', 'm4f', 'nude', 'escort', 'bull4', 'sexy',
     // Added after the recruiter invited "Varun-Singh-love-teen-girl" into the
@@ -437,6 +439,10 @@ class Recruiter {
         // child, and inviting one into an adult room is the single worst thing
         // this code could do.
         if (UNDERAGE.test(String(nick || ''))) return 'underage';
+        // The nick word list the room enforces on join (roomguard.js). Host mode
+        // invited "anamika-incst" on 2026-11-30 — straight into a kick.
+        // Required here, not at the top: roomguard requires this file.
+        if (require('./roomguard').nickBait(nick)) return 'offensive nick';
         const tok = nickTokens(nick);
         const hit = tok.find((t) => SOLICIT.has(t));
         if (hit) return `solicitation ("${hit}")`;
@@ -844,4 +850,4 @@ const NICK_RULES = {
     underageTeen: UNDERAGE_TEEN.source, underageSingle: UNDERAGE_SINGLE.source, underageWord: UNDERAGE_WORD.source,
 };
 
-module.exports = { Discovery, Recruiter, NICK_RULES };
+module.exports = { Discovery, Recruiter, NICK_RULES, UNDERAGE };

@@ -173,14 +173,16 @@ srv.listen(0, '127.0.0.1', async () => {
     c('ChanServ/ChanBot voice is taken back', out.some((l) => /^MODE #batcave -v cloudy/.test(l)),
       out.filter((l) => /cloudy/.test(l)).join(' | ') || '(voiced)');
 
+    // Nick renamed visitor7 -> visitor7 on 2026-11-30: "Guest####" nicks now get
+    // no automatic voice by design (roomguard.js); this case is about invitations.
     console.log('\n— somebody a regular invited —');
     out.length = 0;
-    sock.write(':Vikram!v@h INVITE guest7 #batcave\r\n');
+    sock.write(':Vikram!v@h INVITE visitor7 #batcave\r\n');
     await wait(500);
-    sock.write(':guest7!webchat@zz.yy.xx.88.IP JOIN #batcave * :real\r\n');
+    sock.write(':visitor7!webchat@zz.yy.xx.88.IP JOIN #batcave * :real\r\n');
     await wait(7000);
-    c('an invited guest is voiced', out.some((l) => /^MODE #batcave \+v guest7/.test(l)),
-      out.filter((l) => /guest7/.test(l)).join(' | ') || '(not voiced)');
+    c('an invited guest is voiced', out.some((l) => /^MODE #batcave \+v visitor7/.test(l)),
+      out.filter((l) => /visitor7/.test(l)).join(' | ') || '(not voiced)');
 
     // Live 2026-11-30 08:15: "Holly96 gives voice to boyingirlywear" then
     // "takes voice" six seconds later — invited by Andromeda, on the guarded range.
@@ -240,6 +242,26 @@ srv.listen(0, '127.0.0.1', async () => {
     console.log('\n— somebody already voiced when the bot (re)joined —');
     c('their voice is kept through the whole run', !out.some((l) => /-v keptvoice/.test(l)) && /keptvoice already had voice/.test(log),
       log.split('\n').filter((l) => /keptvoice/.test(l)).join(' | ') || '(no log line)');
+
+    // Gaps from the 2026-11-30 analysis: even when INVITED, a Guest nick, an
+    // under-18 nick and a VPN address get no automatic voice; a mod can still.
+    console.log('\n— invited, but Guest / under-18 / VPN —');
+    out.length = 0;
+    for (const n of ['Guest4389', 'riya_f16', 'vpnuser']) sock.write(`:Vesper94!a@Keeping.The.Night.Company INVITE ${n} #batcave\r\n`);
+    await wait(500);
+    sock.write(':Guest4389!webchat@g1.g2.4900.2401.IP JOIN #batcave * :real\r\n');
+    sock.write(':riya_f16!webchat@r1.r2.4900.2401.IP JOIN #batcave * :real\r\n');
+    sock.write(':vpnuser!webchat@v1.v2.6ea0.2a02.IP JOIN #batcave * :real\r\n');
+    await wait(9000);
+    for (const n of ['Guest4389', 'riya_f16', 'vpnuser'])
+        c(`${n} is not voiced automatically`, !out.some((l) => new RegExp(`^MODE #batcave \\+v ${n}$`).test(l)), out.filter((l) => l.includes(n)).join(' | '));
+    c('the owner is told privately about the under-18 nick', out.some((l) => /^NOTICE boss :.*AGE.*riya_f16/.test(plain(l))),
+      out.filter((l) => /^NOTICE boss/.test(l)).map(plain).join(' | ') || '(no notice)');
+    c('nothing about it is said in the room', !out.some((l) => /^PRIVMSG #batcave .*riya_f16/.test(l)));
+    out.length = 0;
+    sock.write(':Vikram!v@h MODE #batcave +v Guest4389\r\n');
+    await wait(35000);
+    c('a moderator can still voice a Guest, and it sticks', !out.some((l) => /^MODE #batcave -v Guest4389$/.test(l)), out.filter((l) => /Guest4389/.test(l)).join(' | '));
 
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();
