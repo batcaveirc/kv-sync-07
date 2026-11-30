@@ -40,7 +40,8 @@ const srv = net.createServer((s) => {
             const j = l.match(/^JOIN (\S+)/);
             if (j) {
                 s.write(`:Dracula!u@h JOIN ${j[1]}\r\n`);
-                s.write(`:srv 353 Dracula = ${j[1]} :@Dracula @Vikram\r\n`);
+                // keptvoice: voiced while the bot was away (a mod, before a restart).
+                s.write(`:srv 353 Dracula = ${j[1]} :@Dracula @Vikram +keptvoice\r\n`);
                 s.write(`:srv 366 Dracula ${j[1]} :End\r\n`);
             }
         }
@@ -233,6 +234,12 @@ srv.listen(0, '127.0.0.1', async () => {
     await wait(40000);
     c('the moderator\'s voice is not taken away', !out.some((l) => /^MODE #batcave -v modpick$/.test(l)),
       out.filter((l) => /modpick/.test(l)).join(' | '));
+
+    // Live 2026-11-30 09:58: after a restart the bot took a moderator's voice
+    // from DivyaMallu. Voice already present when the bot joins is kept.
+    console.log('\n— somebody already voiced when the bot (re)joined —');
+    c('their voice is kept through the whole run', !out.some((l) => /-v keptvoice/.test(l)) && /keptvoice already had voice/.test(log),
+      log.split('\n').filter((l) => /keptvoice/.test(l)).join(' | ') || '(no log line)');
 
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();

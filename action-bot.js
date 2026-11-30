@@ -569,6 +569,26 @@ const invitedList = new InvitedList({
     log: (t, m) => console.log(`[${t}] ${m}`),
 });
 console.log(`[INVITED] ${invitedList.size} invitation(s) remembered from earlier runs.`);
+// Recruit rooms that banned us, remembered across restarts (2026-11-30: every
+// new run knocked on all four banned rooms again — 24 refusals in 51 runs).
+const saveRecruitBans = githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'RECRUIT_BANNED' });
+let recruitBansSaved = '';
+function loadRecruitBans(rec) {
+    try {
+        const o = JSON.parse(process.env.RECRUIT_BANNED || '{}');
+        for (const [k, e] of Object.entries(o)) if (e && e.at) rec.banned.set(k, e);
+        recruitBansSaved = JSON.stringify(o);
+        if (rec.banned.size) console.log(`[RECRUIT] ${rec.banned.size} room(s) still banned from earlier runs — not knocking.`);
+    } catch (e) { console.log(`[RECRUIT] could not read saved bans: ${e.message}`); }
+}
+function flushRecruitBans(rec) {
+    const live = {};
+    for (const [k, e] of rec.banned) if (Date.now() - e.at <= rec.banBackoffMs) live[k] = e;
+    const j = JSON.stringify(live);
+    if (j === recruitBansSaved) return;
+    saveRecruitBans(j).then(() => { recruitBansSaved = j; })
+        .catch((e) => console.log(`[RECRUIT] could not save bans: ${e.message}`));
+}
 let invitedSaveGriped = false;
 setInterval(() => {
     invitedList.flush().then((r) => {
@@ -836,6 +856,12 @@ const BAN_PERSIST = /^(0|off|no|false)$/i.test(String(process.env.BAN_PERSIST ||
 const guardedHosts = new Set(list(process.env.GUARDED_HOSTS));
 // nick(lower) -> when we or a trusted user invited them.
 const vouchedFor = new Map();
+// Voice that was already there when we (re)joined: given while we were away, by
+// a moderator or by ChanBot (AUTOVOP REG). Kept, not second-guessed — a restart
+// took a moderator's voice from DivyaMallu (2026-11-30 09:58).
+const ourJoinAt = new Map();        // chanKey -> when we joined
+const arrivedSinceUs = new Set();   // chanKey|nick that joined AFTER us
+const STARTUP_ADOPT_MS = 120000;
 
 /** Does this person's host sit in a range we are guarding? */
 function onGuardedHost(nick) {
@@ -1396,6 +1422,7 @@ const recruiter = new Recruiter(bot, {
     // recruiter was treating them as four separate people to invite.
     altsOf: (n) => altsOf(n),
 });
+loadRecruitBans(recruiter);
 let banImport = null;                // {chan, by, masks[], at} while a ,banlist import runs
 let banSaveGriped = false;
 setInterval(() => {
@@ -6077,7 +6104,18 @@ function voiceSweep(ch) {
         // decision somebody with access made.
         if (/[~&@%]/.test(pfx)) continue;
         if (pfx.includes('+')) {
-            if (!deservesVoice(n, ch)) holdBack(ch, n, voiceReason(n, ch).why || 'not voiced here yet');
+            if (!deservesVoice(n, ch)) {
+                const k = String(n).toLowerCase();
+                if (Date.now() - (ourJoinAt.get(chanKey(ch)) || 0) < STARTUP_ADOPT_MS
+                        && !arrivedSinceUs.has(`${chanKey(ch)}|${k}`)) {
+                    vouchedFor.set(k, Date.now());
+                    invitedList.note(n, 'voiced-before-restart');
+                    invitedList.arrived(n, hostOf.get(k) || '');
+                    log('MOD', `${n} already had voice in ${ch} when I joined — kept and remembered.`);
+                    continue;
+                }
+                holdBack(ch, n, voiceReason(n, ch).why || 'not voiced here yet');
+            }
             continue;
         }
         if (deservesVoice(n, ch)) { send(`MODE ${ch} +v ${n}`); continue; }
@@ -8322,6 +8360,7 @@ function handleLine(line) {
     if (command === '474' && params[1] && !isOurChannel(params[1])
             && recruiter && recruiter.channels.some((c) => chanKey(c) === chanKey(params[1]))) {
         if (recruiter.markBanned(params[1], '474')) {
+            flushRecruitBans(recruiter);
             // Silent backoff (owner request 2026-10-09): markBanned keeps us
             // from rejoining for 24h and ,recruit explain still reports
             // banned rooms on demand, so an owner NOTICE every time a 474
@@ -8845,6 +8884,7 @@ function handleLine(line) {
     if (command === 'JOIN' && isMe(nick)) {
         hasJoined = true;
         const c = (tgt || msg).replace(/^:/, '');
+        ourJoinAt.set(chanKey(c), Date.now());
         log('OK', `Joined ${c}`);
         if (isOurChannel(c)) {
             send(`PRIVMSG ChanServ :OP ${c} ${currentNick}`);   // claim ops up front
@@ -8940,6 +8980,7 @@ function handleLine(line) {
         // An invited arrival: remember the host they came from, so a reconnect
         // under another nick (name_, Guest123) still counts as invited.
         if (wasInvited(nick)) invitedList.arrived(nick, hostOf.get(nick.toLowerCase()) || '');
+        arrivedSinceUs.add(`${chanKey(c)}|${nick.toLowerCase()}`);
         const voiceIfNeeded = () => {
             if (game.isGameChannel(c) || !config.autoVoice) return;
             if (!deservesVoice(nick, c) || !opped.has(c)) return;
