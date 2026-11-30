@@ -222,6 +222,18 @@ srv.listen(0, '127.0.0.1', async () => {
         c('and kept', !out.some((l) => new RegExp(`^MODE #batcave -v ${who}$`).test(l)), out.filter((l) => l.includes(who)).join(' | '));
     }
 
+    // Live 2026-11-30: a mod voiced DivyaMallu after a bot restart; she had no
+    // hold on record in the new run, so the voice did not count and the sweep
+    // kept taking it ("why the bot keeps taking voice from divyamallu").
+    console.log('\n— a moderator voices somebody the bot never held (e.g. after a restart) —');
+    out.length = 0;
+    sock.write(`:modpick!webchat@mm.nn.${GUARDED} JOIN #batcave * :real\r\n`);
+    await wait(300);
+    sock.write(':Vikram!v@h MODE #batcave +v modpick\r\n');
+    await wait(40000);
+    c('the moderator\'s voice is not taken away', !out.some((l) => /^MODE #batcave -v modpick$/.test(l)),
+      out.filter((l) => /modpick/.test(l)).join(' | '));
+
     try { bot.kill(); } catch (e) { /* gone */ }
     srv.close();
     console.log(f ? `\n${f} FAILED` : '\nALL PASS');

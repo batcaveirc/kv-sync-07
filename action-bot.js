@@ -8579,10 +8579,15 @@ function handleLine(line) {
                     // A moderator deciding somebody is fine is the whole point of
                     // holding them back instead of removing them: they are here to
                     // be vouched for, and this is the vouching.
-                    if (heldBack.delete(skey)) {
-                        vouchedFor.set(who.toLowerCase(), Date.now());
-                        log('MOD', `${nick} voiced ${who} in ${tgt} — hold released.`);
-                    }
+                    // ALWAYS, not only when this run held them: after a restart
+                    // the hold is gone, the vouch was skipped, and the sweep kept
+                    // taking the moderator's voice (DivyaMallu, 2026-11-30). Saved
+                    // with the invitations so it survives restarts and reconnects.
+                    const wasHeld = heldBack.delete(skey);
+                    vouchedFor.set(who.toLowerCase(), Date.now());
+                    invitedList.note(who, nick);
+                    invitedList.arrived(who, hostOf.get(who.toLowerCase()) || '');
+                    log('MOD', `${nick} voiced ${who} in ${tgt} — ${wasHeld ? 'hold released' : 'remembered as vouched'}.`);
                 }
                 // Voice from anybody who is NOT a moderator — ChanBot's automatic
                 // grant, in practice — does not release a hold. It is what handed
