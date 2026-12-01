@@ -18,3 +18,6 @@ jobs:
             if [ "$code" = 200 ]; then echo "$v: HTTP 200, $(wc -c < a.mp3) bytes, $(file -b a.mp3 | cut -c1-40)"
             else echo "$v: HTTP $code $(head -c 200 a.mp3)"; fi
           done
+          echo "Locales and voice counts this token can use:"
+          curl -s 'https://api.wit.ai/voices?v=20240304' -H "Authorization: Bearer $WIT_TOKEN" \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(f"  {k}: {len(v)} voices ({sum(1 for x in v if x.get(\"gender\")==\"female\")} female)") for k,v in sorted(d.items())]'
