@@ -1,0 +1,20 @@
+name: Wit probe
+# One-shot check that WIT_TOKEN works for speech. Prints only the HTTP status
+# and the audio size — never the token or the response body on success.
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          WIT_TOKEN: ${{ secrets.WIT_TOKEN }}
+        run: |
+          [ -n "$WIT_TOKEN" ] || { echo "WIT_TOKEN: not set"; exit 1; }
+          echo "WIT_TOKEN: set, length ${#WIT_TOKEN}"
+          for v in 'wit$Rebecca' 'wit$Remi'; do
+            code=$(curl -s -o a.mp3 -w '%{http_code}' -X POST 'https://api.wit.ai/synthesize?v=20240304' \
+              -H "Authorization: Bearer $WIT_TOKEN" -H 'Content-Type: application/json' -H 'Accept: audio/mpeg' \
+              -d "{\"q\":\"hey, just checking my voice\",\"voice\":\"$v\"}")
+            if [ "$code" = 200 ]; then echo "$v: HTTP 200, $(wc -c < a.mp3) bytes, $(file -b a.mp3 | cut -c1-40)"
+            else echo "$v: HTTP $code $(head -c 200 a.mp3)"; fi
+          done
