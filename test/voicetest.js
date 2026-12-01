@@ -53,7 +53,10 @@ const d1 = typingDelay('haan', () => 0.5);
 const d2 = typingDelay('x'.repeat(200), () => 0.5);
 c('a longer reply takes longer', d2 > d1, `${d1} vs ${d2}`);
 c('never instant', typingDelay('k', () => 0) >= 600, String(typingDelay('k', () => 0)));
-c('never a stall', typingDelay('x'.repeat(2000), () => 1) <= 5200,
+// CHANGED ON PURPOSE 2026-12-01 (owner: "dont make them type too fast ... get
+// time to think"): the cap went from 5.2 s to 14 s, with 2.5-6 s of reading first.
+c('a short line still takes a few seconds (reading + typing)', typingDelay('haan', () => 0) >= 2500);
+c('never a stall', typingDelay('x'.repeat(2000), () => 1) <= 14000,
   String(typingDelay('x'.repeat(2000), () => 1)));
 c('and it varies', typingDelay('hello there', () => 0.1) !== typingDelay('hello there', () => 0.9));
 // The ceiling is configurable. It was a fixed 5.2s, which is a fine value for a

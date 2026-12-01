@@ -257,6 +257,14 @@ try {
         for (const r of (_state.mod_guest || [])) modGuestOn.add(String(r).toLowerCase());
     }
 } catch (_e) { /* missing / corrupt file is fine; defaults apply */ }
+// The main room is always adult (owner, 2026-12-01: "make sure the nsfw remains
+// on for the room and also the topics say nsfw on"). The state file above is
+// not in the repo, so ,nsfw on was lost on every restart and the daily topic
+// went back to NSFW off. NSFW_ROOMS adds more rooms.
+for (const r of [config_mainRoom(), ...String(process.env.NSFW_ROOMS || '').split(',')]) {
+    if (r && r.trim()) nsfwRooms.add(r.trim().toLowerCase());
+}
+function config_mainRoom() { return String(process.env.IRC_CHANNEL || '#batcave').split(',')[0]; }
 function saveAiState() {
     try {
         require('fs').writeFileSync(_aiStatePath, JSON.stringify({
@@ -1628,6 +1636,9 @@ async function autoVoiceTick() {
     try {
         let line = '';
         try { line = aiRateOk() ? String(await generateProactiveLine(autoVoice.prompt(target.nick, target.said)) || '') : ''; } catch (e) { line = ''; }
+        // Her voice is an American woman's: a Hinglish line read by it sounds wrong
+        // (owner, 2026-12-01, twice). The prompt asks for English; this makes sure.
+        if (line && require('./lang').isHindi(line)) { log('INFO', 'voice line came out in Hinglish — using an English one'); line = ''; }
         line = line.replace(/["“”]/g, '').trim();
         if (!line || line.length > 160 || !line.toLowerCase().includes(target.nick.toLowerCase())) line = autoVoice.canned(target.nick);
         const clip = await media.voiceClip(line);
@@ -2173,6 +2184,9 @@ function chatSay(chan, msg) {
         }
         return;
     }
+    // "/i ..." or any other slash word except /me reached the room as text
+    // (owner, 2026-12-01). People type those into a client, never into chat.
+    msg = String(msg).replace(/^(\s*(?:[^\s:]{2,30}:\s+)?)\/(?!me\s)[a-z]{1,12}\s+/i, '$1');
     // "/me steals your fries" — an IRC action, like people do (owner, 2026-12-01).
     const act = /^\s*(?:[^\s:]{2,30}:\s+)?\/me\s+([\s\S]+)$/.exec(String(msg));
     if (act) {
@@ -5860,7 +5874,7 @@ function replyIfAddressed(tgt, nick, msg) {
                 // And not in 400ms. An instant answer to everything is a tell
                 // no wording can hide.
                 setTimeout(() => { chatSay(tgt, line); replyPending.delete(pk); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
-                           typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
+                           typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 14000)));
             });
         }
         return true;
@@ -6358,7 +6372,7 @@ function answerCloning(chan, asker, victim) {
 // their next line. A reply in a live conversation is never "let pass" by her
 // mood, and a follow-up without her name still reaches her — unless it names
 // somebody else in the room, which means they turned to talk to them.
-const CONVO_MS = 2 * 60000;
+const CONVO_MS = 90000;   // 2026-12-01: 90 s (was 2 min) — less room to mistake a line for hers
 const TOLD_TO_STOP = /\b(stop (talking|replying|texting)|shut ?up|stfu|chup( kar| ho)?|leave me alone|go away|don'?t (talk|reply) to me|bas kar|band kar)\b/i;
 const ACK_ONLY = /^\s*(ok(ay)?|k+|kk|hm+|lol+|haha+|hehe+|nice|cool|im good|i'?m good|good|fine|same|yes|yeah|ya+|no|nah|thanks|thx|ty|acha|accha|theek( hai)?|hmm+)\s*[.!😄😂🙂❤️]*\s*$/i;
 const hushedBy = new Map();         // nick(lower) -> when they told her to stop
@@ -6382,6 +6396,11 @@ function inConvo(nick, chan, msg) {
     // If the other bot spoke since her answer, the conversation moved on to it.
     const since = convoWith.get(String(nick).toLowerCase()).at;
     if ((recentSaid.get(chanKey(chan)) || []).some((e) => e && e.at > since && !isMe(e.nick) && isOneOfOurs(e.nick))) return false;
+    // Anyone else spoke since her answer: it is no longer a two-person exchange,
+    // and a line without her name may well be to them (owner, 2026-12-01:
+    // "getting confused when i talk to some other user").
+    if ((recentSaid.get(chanKey(chan)) || []).some((e) => e && e.at > since && !isMe(e.nick) && !isOneOfOurs(e.nick)
+        && String(e.nick).toLowerCase() !== String(nick).toLowerCase())) return false;
     // Somebody else turned to them since (2026-12-01: MaverickSpirit said
     // "Vikram", "Bat karoge?"; Vikram's "konsi baat" was to him, not to her).
     const who = String(nick).toLowerCase();
@@ -7648,6 +7667,9 @@ function handleCommand(chan, nick, message) {
             if (!what) { reply(isImg ? 'Usage: ,img <what to draw>' : 'Usage: ,speak <text, up to 200 letters>'); break; }
             const no = media.refuse(what, nsfwRooms.has(chanKey(chan)));
             if (no) { reply(`Not that one — ${no}`); break; }
+            // Hindi read by her American voice sounds wrong (owner, 2026-12-01):
+            // that is Andromeda's — her voice is an Indian woman's.
+            if (!isImg && require('./lang').isHindi(what)) { reply("that's not really my language lol — ask the desi girl, she does .speak in Hindi"); break; }
             const limit = owner ? '' : (isImg ? mediaLimits.ok('img', nick, 3, 40) : mediaLimits.ok('speak', nick, 5, 0));
             if (limit) { reply(limit); break; }
             reply(isImg ? 'Drawing it — a few seconds…' : 'Recording it…');
@@ -9852,7 +9874,7 @@ function handleLine(line) {
                     if (!r) return;
                     log('AWAY', `${mode} reply to ${nick}`);
                     setTimeout(() => chatSay(tgt, mode === 'mention' ? `${nick}: ${r}` : r),
-                               typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
+                               typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 14000)));
                 }).catch(() => {});
                 return;
             }
