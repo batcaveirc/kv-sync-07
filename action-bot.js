@@ -2190,9 +2190,13 @@ function chatSay(chan, msg) {
     // (owner, 2026-12-01). People type those into a client, never into chat.
     msg = String(msg).replace(/^(\s*(?:[^\s:]{2,30}:\s+)?)\/(?!me\s)[a-z]{1,12}\s+/i, '$1');
     // "/me steals your fries" — an IRC action, like people do (owner, 2026-12-01).
-    const act = /^\s*(?:[^\s:]{2,30}:\s+)?\/me\s+([\s\S]+)$/.exec(String(msg));
+    // ANYWHERE in the line, not just at the start (2026-12-01: "roya koji /me
+    // tucking my hair ..." went out as text — the AI put a name first). What came
+    // before /me is dropped: an action does not carry an address.
+    const act = /(?:^|\s)\/me\s+([\s\S]+)$/i.exec(String(msg));
     if (act) {
-        const body = act[1].replace(/\s+/g, ' ').trim().slice(0, 300);
+        // About herself in the third person: "tucking my hair" -> "her hair".
+        const body = act[1].replace(/\s+/g, ' ').trim().replace(/\bmyself\b/gi, 'herself').replace(/\bmy\b/gi, 'her').slice(0, 300);
         lastActionAt = Date.now();
         rememberSaid(body);
         rememberSaid2(chan, currentNick, `/me ${body}`);
@@ -5873,7 +5877,7 @@ function replyIfAddressed(tgt, nick, msg) {
                 // reply already names them, and the room's own style when it is needed:
                 // "vikram idk", never "Vikram: ".
                 const named = new RegExp(`(^|[^\\w])${String(nick).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w]|$)`, 'i').test(r);
-                const line = /^\s*\/me\s/.test(r) ? r
+                const line = /(^|\s)\/me\s/i.test(r) ? r
                     : aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) && !named ? `${String(nick).toLowerCase()} ${r}` : r);
                 // And not in 400ms. An instant answer to everything is a tell
                 // no wording can hide.
@@ -6387,7 +6391,8 @@ const replyNext = new Map();        // their latest line while that answer was b
 let lastActionAt = 0;
 const ACTION_CHANCE = Math.max(0, Math.min(1, Number(process.env.ACTION_CHANCE ?? 0.25)));
 const ACTION_HINT = 'This time you MAY (only if it fits naturally) answer with an action instead of words, '
-    + 'the way people on IRC do: start your line with /me, e.g. "/me steals your fries" or "/me rolls her eyes at vikram". '
+    + 'the way people on IRC do: the line STARTS with /me and nothing before it (no name), written about yourself in the third person - '
+    + '"/me steals your fries", "/me rolls her eyes at vikram", "/me tucks her hair behind her ear" (never "my"). '
     + 'Short and playful. Never write actions in asterisks.';
 const actionOk = () => Date.now() - lastActionAt > 15 * 60000 && Math.random() < ACTION_CHANCE;
 const convoWith = new Map();        // nick(lower) -> { chan, at }
