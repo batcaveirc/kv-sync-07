@@ -20,4 +20,4 @@ jobs:
           done
           echo "Locales and voice counts this token can use:"
           curl -s 'https://api.wit.ai/voices?v=20240304' -H "Authorization: Bearer $WIT_TOKEN" \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(f"  {k}: {len(v)} voices ({sum(1 for x in v if x.get(\"gender\")==\"female\")} female)") for k,v in sorted(d.items())]'
+            | jq -r 'to_entries[] | "  \(.key): \(.value | length) voices, \([.value[] | select(.gender == "female")] | length) female"'
