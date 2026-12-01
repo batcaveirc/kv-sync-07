@@ -33,6 +33,9 @@ srv.listen(0, '127.0.0.1', async () => {
   await wait(9000);
   c('three quick lines while she is writing get ONE reply, not three', room().length === 1, room().join(' | '));
   c('…and she says why in the log', /answering their latest line instead/.test(log));
+  // Owner 2026-12-01: "Never use fancy Unicode fonts or mIRC color codes."
+  c('her chat is plain text: no colour codes, no fancy letters', room().length > 0
+    && room().every((l) => !/[\x02\x03\x1d\x1f]/.test(l) && !/[\u{1D400}-\u{1D7FF}]/u.test(l)), room().join(' | '));
   out.length = 0;
   say('.speak mere se baat karo na'); await wait(5000);
   c('a command for another bot is not answered as chat', room().length === 0, room().join(' | '));

@@ -380,7 +380,7 @@ class Host {
             + `Greet ${who} by name`
             + (other ? ` and get them talking with ${other} (name both): a fresh, personal question for the two `
                 + 'of them, or a hook from the recent chat.' : ', and ask them something fresh and personal.')
-            + ' Under 16 words. No explanation. Only mention things that are IN the recent lines — never '
+            + ' Under 16 words. No explanation. Mostly lowercase, plain text. Never bring up TV shows, movies or Netflix - food, music, weather or a daily annoyance instead. Only mention things that are IN the recent lines — never '
             + 'invent what anyone said, posted or did.' + this._dontRepeat();
         s.busy = true;
         const started = this._now();
@@ -425,7 +425,7 @@ class Host {
             + ``
             + `Say ONE short, casual line, like a friendly regular would, that gets ${a} and ${b} talking `
             + 'to EACH OTHER — a fresh, specific question or a playful observation (use something either '
-            + 'said if you can). Name both of them. Under 14 words. No greeting, no explanation. Only mention '
+            + 'said if you can). Name both of them. Under 14 words. No greeting, no explanation. Mostly lowercase, plain text. Never bring up TV shows, movies or Netflix - food, music, weather or a daily annoyance instead. Only mention '
             + 'things that are IN the recent lines — never invent what anyone said, posted or did.'
             + this._dontRepeat();
         s.busy = true;
