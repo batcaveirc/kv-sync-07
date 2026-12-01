@@ -72,7 +72,10 @@ c('trust-channel PRIVMSGs are short-circuited BEFORE isOurChannel',
   src.indexOf('handleTrustLine(nick, msg)') < src.indexOf("if (command === 'PRIVMSG' && isOurChannel"));
 // CHANGED ON PURPOSE 2026-11-29 (owner): the bots must not sound like bots, so
 // Vikram is an old friend who runs the room — never "your creator".
+// CHANGED AGAIN 2026-12-01 (owner): both bots are his girlfriends, so the prompt
+// lets them flirt with him; still never "your creator".
 c('owner recognition is in the system prompt (names Vikram)', /VIKRAM runs this room/.test(src));
+c('…as her boyfriend', /he is your boyfriend/.test(src));
 c('owner recognition names the IRC alias "Vampire"', /IRC alias "Vampire"/.test(src));
 c('and never calls him the creator', !/(is|was) your creator/.test(src));
 // Live jailbreak attempts from 2026-10-06 that the prompt must now refuse
