@@ -261,7 +261,9 @@ try {
 // on for the room and also the topics say nsfw on"). The state file above is
 // not in the repo, so ,nsfw on was lost on every restart and the daily topic
 // went back to NSFW off. NSFW_ROOMS adds more rooms.
-for (const r of [config_mainRoom(), ...String(process.env.NSFW_ROOMS || '').split(',')]) {
+// NSFW_MAIN_ROOM=off leaves the main room ordinary (tests of the word filter).
+const _mainAdult = !/^(0|off|no|false)$/i.test(process.env.NSFW_MAIN_ROOM || 'on');
+for (const r of [_mainAdult ? config_mainRoom() : '', ...String(process.env.NSFW_ROOMS || '').split(',')]) {
     if (r && r.trim()) nsfwRooms.add(r.trim().toLowerCase());
 }
 function config_mainRoom() { return String(process.env.IRC_CHANNEL || '#batcave').split(',')[0]; }
@@ -2562,6 +2564,8 @@ function deservesVoice(nick, chan) {
         if (isTrusted(nick) || isAdmin(nick) || isOwner(nick) || isOneOfOurs(nick)) return true;
         // A moderator's decision outranks every automatic rule below.
         if (isModVouched(nick)) return true;
+        // A regular the room's own record knows (regulars.js notes) is known.
+        if (require('./regulars').noteFor(nick)) return true;
         if (isRegistered(nick)) return true;
         // Guest####, an under-18 nick, a datacenter/VPN address: no AUTOMATIC
         // voice, even if invited (roomguard.js, 2026-11-30). A mod can still voice.
@@ -6565,7 +6569,23 @@ function voiceSweep(ch) {
                     log('MOD', `${n} already had voice in ${ch} when I joined — kept and remembered.`);
                     continue;
                 }
-                holdBack(ch, n, voiceReason(n, ch).why || 'not voiced here yet');
+                // Voice somebody already HAS is only taken for a real reason
+                // (owner, 2026-12-01: "it also took voice away from user ...
+                // although she didnt break no rule" — Ruchi, a regular). Not for
+                // merely missing the automatic rules: someone gave it to them.
+                const until = serving.get(`${chanKey(ch)}|${k}`);
+                const why = (until && Date.now() < until) ? 'serving a devoice'
+                    : watch.heardMisbehaving(n) ? 'heard misbehaving in another room'
+                    : watch.isFlagged(n) ? 'flagged for advertising in another room'
+                    : (!isRegistered(n) && hostIsForeign(n)) ? 'unregistered, from a connection this room does not know'
+                    : '';
+                if (!why) {
+                    vouchedFor.set(k, Date.now());
+                    invitedList.note(n, 'already voiced', true);
+                    log('MOD', `${n} has voice in ${ch} from somebody else — leaving it and remembering them.`);
+                    continue;
+                }
+                holdBack(ch, n, why);
             }
             continue;
         }
