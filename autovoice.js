@@ -73,7 +73,9 @@ class AutoVoice {
     prompt(nick, said) {
         return `Say ONE short, witty, playful line (max 18 words) out loud to ${nick} in a chat room`
             + (said ? `, reacting to what they just said: "${said}"` : '')
-            + '. Teasing and warm, never mean, nothing sexual. Use their name. Plain words only, no emoji, no quotes.';
+            + '. Teasing and warm, never mean, nothing sexual. Use their name. Plain words only, no emoji, no quotes.'
+            // Her voice is an American woman's (2026-12-01: a Hinglish line read by it).
+            + ' In English only, even if they wrote Hinglish.';
     }
 }
 

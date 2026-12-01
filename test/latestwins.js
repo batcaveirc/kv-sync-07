@@ -11,7 +11,7 @@ const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf
       if (/^PING/.test(l)) s.write('PONG :x\r\n');
       if (/^JOIN (\S+)/.test(l)) setTimeout(() => s.write(`:Dracula!b@h JOIN ${l.match(/^JOIN (\S+)/)[1]} * :b\r\n`), 20);
       if (/^NAMES (\S+)/.test(l)) { const c = l.match(/^NAMES (\S+)/)[1];
-        s.write(`:f 353 Dracula = ${c} :@Dracula @Vikram Ridhima\r\n:f 366 Dracula ${c} :End\r\n`); }
+        s.write(`:f 353 Dracula = ${c} :@Dracula @Vikram Ridhima MaverickSpirit90\r\n:f 366 Dracula ${c} :End\r\n`); }
       if (/^WHO (\S+)/.test(l)) s.write(`:f 315 Dracula ${l.match(/^WHO (\S+)/)[1]} :End\r\n`);
     } });
 });
@@ -19,7 +19,7 @@ srv.listen(0, '127.0.0.1', async () => {
   const bot = spawn('node', ['-r', './convostub.js', '../action-bot.js'], { cwd: __dirname,
     env: { ...process.env, IRC_SERVER: '127.0.0.1', IRC_PORT: String(srv.address().port), IRC_TLS: 'off',
       IRC_NICK: 'Dracula', IRC_CHANNEL: '#batcave', OWNERS: 'vikram', GROQ_API_KEY: 'test', GEMINI_API_KEY: '', NICK_ROTATE: 'off',
-      AI_STATE_PATH: `${require('os').tmpdir()}/latest-${process.pid}.json`, TYPING_MAX_MS: '0', CONVO_STUB_DELAY_MS: '2500',
+      AI_STATE_PATH: `${require('os').tmpdir()}/latest-${process.pid}.json`, TYPING_MAX_MS: '0', CONVO_STUB_DELAY_MS: '2500', YOUTUBE_API_KEY: 'yt',
       SENTIENT_ON: 'off', RAID_GUARD: 'off', STRICT_NICKS: 'off', HOST_MODE: 'off', AUTOVOICE: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; bot.stdout.on('data', (d) => { log += d; }); bot.stderr.on('data', (d) => { log += d; });
@@ -39,6 +39,18 @@ srv.listen(0, '127.0.0.1', async () => {
   out.length = 0;
   say('.speak mere se baat karo na'); await wait(5000);
   c('a command for another bot is not answered as chat', room().length === 0, room().join(' | '));
+  // Owner's chat 2026-12-01: "drop that arjijt new song" got a made-up
+  // "placeholder" link. A song request gets a real one from YouTube.
+  out.length = 0;
+  say('Dracula drop that arjijt new song'); await wait(4000);
+  c('a song request posts a real YouTube link', room().some((l) => /youtu\.be\/REAL123/.test(l)), room().join(' | '));
+  // …and a line that answers somebody ELSE who just turned to him is not hers.
+  await wait(1000);
+  say('Dracula hey'); await wait(4000);
+  sock.write(':MaverickSpirit90!m@h PRIVMSG #batcave :Vikram why bored\r\n'); await wait(500);
+  out.length = 0;
+  say('konsi baat'); await wait(5000);
+  c('"konsi baat" after MaverickSpirit turned to him is left to them', room().length === 0, room().join(' | '));
   bot.kill(); srv.close();
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); process.exit(f ? 1 : 0);
 });

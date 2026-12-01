@@ -15,5 +15,8 @@ global.fetch = async (url, opts) => {
     if (ms && !/Reply with ONLY compact JSON/i.test(sys)) await new Promise((r) => setTimeout(r, ms));
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content }, finish_reason: 'stop' }] }) };
   }
+  if (String(url).includes('googleapis.com/youtube')) {
+    return { ok: true, status: 200, json: async () => ({ items: [{ id: { videoId: 'REAL123' }, snippet: { title: 'Arijit Singh - New Song' } }] }) };
+  }
   return orig(url, opts);
 };

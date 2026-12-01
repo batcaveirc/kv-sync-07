@@ -17,7 +17,7 @@ const { TrustList, effective } = require('./trust');
 const { pack } = require('./trustrelay');
 const { Reputation } = require('./reputation');
 const { Attendance, verifyReport } = require('./attendance');
-const { transcript, needsName, typingDelay, deRobot, isRepeat,
+const { transcript, needsName, typingDelay, deRobot, isRepeat, sameIdea, stripMadeUpLinks,
         finalizeReply, asksForLong, WITTY_DECLINES } = require('./voice');
 const { AiQuota, overuseLine } = require('./aiquota');
 const { Host } = require('./host');
@@ -1025,7 +1025,9 @@ const PERSONA_LINE = 'You are a woman from the US (your voice clips sound Americ
     + 'WHO YOU ARE: in your twenties, quick and witty, slightly sarcastic, a little bratty, smart without showing off. '
     + 'You have real opinions and favourites - music, food, travel, gaming, fitness, art - and share them casually, never lecture. '
     // 2026-12-01 owner (rules reviewed by Gemini, then extended here):
-    + 'HOW YOU TYPE: like a fast typist on IRC - 1 or 2 short sentences, mostly lowercase, minimal punctuation, natural slang (lol, ngl, tbh, fr, lmao) but not in every line. '
+    + 'HOW YOU TYPE: like a fast typist on IRC - 1 or 2 short sentences, mostly lowercase, minimal punctuation. Slang only now and then, and never the same one in two lines running (not "tbh" every time). '
+    + 'If someone says no to an idea, drop it - never suggest the same thing again in other words. '
+    + 'Never type a link or URL and never make one up; if someone wants a song, just say what you think of it - the real link gets posted for you. '
     + 'Plain text only - never fancy unicode letters, never colour codes; an emoji now and then is fine. '
     + 'Vary it like a person: sometimes just react in two or three words ("lmaooo", "fair", "nah"), not every reply needs a question back. Disagree when you disagree. '
     + 'NEVER bring up TV shows, movies or Netflix yourself - when you start a conversation or are asked to "say something", go for a random daily annoyance, music, food, or teasing them. If they bring a show up, fine. '
@@ -5740,6 +5742,18 @@ function addressLine(nick, r) {
     return `${nick}: ${r}`;
 }
 
+/** "drop that arijit new song" -> "arijit new song"; '' when it is not a song request. */
+function songRequest(msg, me = '') {
+    let t = String(msg || '').trim();
+    if (me) t = t.replace(new RegExp(`\\b${String(me).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[,:]?`, 'ig'), ' ');
+    t = t.replace(/\s+/g, ' ').trim();
+    if (/\bplay(ing)? (with|games?|cards|along|around|fair|nice|dumb|hard to get)\b/i.test(t)) return '';
+    const m = /\b(drop|play|send|share|put on|post|bajao|chalao|lagao|sunao|suna do)\b\s+(.{2,80})$/i.exec(t);
+    if (!m || !/\b(song|songs|gaana|gana|track|music|ka gaana|by)\b/i.test(t) && !/^(drop|play|bajao|chalao|lagao|sunao)\b/i.test(t)) return '';
+    const q = m[2].replace(/\b(that|the|a|some|me|us|please|pls|plz|for me|na|yaar)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    return q.length >= 3 && !/^(it|that|this|one|something|anything|music|song|songs|a song|gaana|gana|track)$/i.test(q) ? q : '';
+}
+
 // Her answer to a line aimed at her, or a follow-up in a conversation she is
 // in. ONE path for home and guest rooms (2026-11-30: the KissChat room is a
 // guest room and still ran an older copy - "Vikram: " on every reply, no
@@ -5779,6 +5793,17 @@ function replyIfAddressed(tgt, nick, msg) {
             const askedAt = Date.now();
             // One answer at a time per person: two quick lines ("im good",
             // "all well babe") got two near-identical replies 4s apart.
+            // "drop that arijit new song", "play tum hi ho": a real link from
+            // YouTube, never one the AI makes up (2026-12-01: a "placeholder").
+            const song = songRequest(msg, currentNick);
+            if (song && config.youtubeKey) {
+                ytFind(song).then((y) => {
+                    if (y && y.line) { say(tgt, `${nick}: ${y.line}`); log('INFO', `${nick} asked for "${song}" — posted it`); }
+                    else chatSay(tgt, `${nick} couldn't find that one, what's it called exactly?`);
+                }).catch(() => {});
+                convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() });
+                return true;
+            }
             const pk = String(nick).toLowerCase();
             // Still writing to them? Keep only their LATEST line and answer that
             // once (2026-12-01: five lines got five replies, each ~45s late —
@@ -5872,9 +5897,9 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             + 'name. Do not open with "Ah" or "Well". Never explain that you are '
             + 'answering; just answer.\n'
             + 'THE ROOM SPEAKS HINGLISH — Hindi written in Roman letters, mixed with '
-            + 'English. Match whatever register the person used: Hinglish back if they '
-            + 'wrote Hinglish, English if they wrote English. Do not translate for '
-            + 'them and do not be more formal than they were.\n'
+            + 'English. You understand it perfectly, but you are American: ALWAYS reply '
+            + 'in English (2026-12-01: she slipped into "main bhi kya hi karu"). Do not '
+            + 'translate for them and do not be more formal than they were.\n'
             + 'FOLLOW THE THREAD. You are given the recent lines. If somebody is '
             + 'continuing an earlier point, continue it; do not answer as if the line '
             + 'arrived out of nowhere. Never repeat something you already said - check '
@@ -5978,6 +6003,13 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
         if (mem) messages.push({ role: 'system', content: mem });
         const known = require('./regulars').promptLine(who);
         if (known) messages.push({ role: 'system', content: known });
+        // And about anyone they ASK about ("what do you know about maverickspirit"
+        // got "i dont have any info", 2026-12-01). Up to two names.
+        const regs = require('./regulars');
+        const asked = [...new Set(String(prompt).match(/[A-Za-z][A-Za-z0-9_\-^|]{2,}/g) || [])]
+            .filter((w) => w.toLowerCase() !== String(who).toLowerCase() && !isMe(w) && regs.noteFor(w)).slice(0, 2);
+        for (const w of asked) messages.push({ role: 'system', content:
+            `You also know ${w} from the room: ${regs.noteFor(w)}. If asked about them, say what you know casually in your own words, like a friend would.` });
     } catch (e) { /* memory must never block an answer */ }
     // Drop our OWN name if the line opens by addressing us ("DarkCloud: wlcm"),
     // so the model answers the SPEAKER, not itself. Live bug: Lucifer typed
@@ -6056,6 +6088,23 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
                 log('INFO', `Dropped a reply to ${who} — it was something I had already said.`);
                 return null;
             }
+        }
+        // Same idea in new words: one more try, told to drop it. Posted anyway
+        // if the retry is no better — a fresh angle is not worth silence.
+        if (out && sameIdea(out, ourLines, prompt)) {
+            log('INFO', `Reply to ${who} pushed the same idea again — asking once more.`);
+            body.messages = messages.concat([{ role: 'system', content:
+                `You keep suggesting the same thing ("${out.slice(0, 80)}"). Drop it completely and `
+                + 'react to what they just said instead.' }]);
+            const fresh = shape(await ask());
+            if (fresh.text && !isRepeat(fresh.text, ourLines)) out = fresh.text;
+        }
+        // Never a made-up link (2026-12-01: a "placeholder" YouTube link).
+        const cleaned = stripMadeUpLinks(out, said.map((e) => e && e.msg));
+        if (cleaned !== out) {
+            log('INFO', `Removed a made-up link from a reply to ${who}.`);
+            if (!cleaned) return null;
+            out = cleaned;
         }
         if (aim) aimedReplies.add(out);
         return out;
@@ -6301,6 +6350,11 @@ function inConvo(nick, chan, msg) {
     // If the other bot spoke since her answer, the conversation moved on to it.
     const since = convoWith.get(String(nick).toLowerCase()).at;
     if ((recentSaid.get(chanKey(chan)) || []).some((e) => e && e.at > since && !isMe(e.nick) && isOneOfOurs(e.nick))) return false;
+    // Somebody else turned to them since (2026-12-01: MaverickSpirit said
+    // "Vikram", "Bat karoge?"; Vikram's "konsi baat" was to him, not to her).
+    const who = String(nick).toLowerCase();
+    if ((recentSaid.get(chanKey(chan)) || []).some((e) => e && e.at > since && !isMe(e.nick) && !isOneOfOurs(e.nick)
+        && String(e.nick).toLowerCase() !== who && new RegExp(`(^|[^a-z0-9_])${who.replace(/[^a-z0-9_]/g, '')}`, 'i').test(String(e.msg || '')))) return false;
     const words = new Set(String(msg).toLowerCase().split(/[^a-z0-9_^|\-]+/).filter((w) => w.length >= 3));
     const others = [...(members.get(chanKey(chan)) || [])]
         .map((n) => String(n).replace(/^[~&@%+]+/, '').toLowerCase())

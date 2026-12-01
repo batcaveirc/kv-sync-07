@@ -123,6 +123,34 @@ function deRobot(text, rnd = Math.random) {
 }
 
 /**
+ * Pushing the same idea again in new words (owner's chat 2026-12-01: "meme hunt
+ * / playlist / just chill" three times, after "no it dont"). Two or more of the
+ * same content words as her recent lines, which the person did not bring up.
+ */
+function sameIdea(text, ourLines, theirs = '') {
+    const key = (t) => new Set(String(t || '').toLowerCase().match(/[a-z]{5,}/g) || []);
+    const mine = key(text); const said = key(theirs);
+    const before = new Set(); for (const l of (ourLines || []).slice(-4)) for (const w of key(l)) before.add(w);
+    let n = 0; for (const w of mine) if (before.has(w) && !said.has(w)) n += 1;
+    return n >= 2;
+}
+
+/**
+ * Links in an AI reply are made up (owner's chat 2026-12-01: a "placeholder"
+ * YouTube link). Remove every one that did not appear in the room's own lines.
+ * Returns the cleaned text, or '' when nothing worth saying is left.
+ */
+function stripMadeUpLinks(text, roomLines = []) {
+    const seen = new Set((roomLines || []).join(' ').match(/https?:\/\/\S+/g) || []);
+    let had = false;
+    let t = String(text || '').replace(/\b(https?:\/\/|www\.)\S+/gi, (u) => { if (seen.has(u)) return u; had = true; return ''; });
+    if (!had) return String(text || '');
+    t = t.replace(/\((just )?(a )?placeholder[^)]*\)/gi, '').replace(/\b(here'?s the link|link)\s*:?\s*$/i, '')
+        .replace(/\s+/g, ' ').replace(/\s+([,.!?])/g, '$1').trim();
+    return t.split(' ').length >= 3 ? t : '';
+}
+
+/**
  * Is this just something we already said?
  *
  * Repetition is the loudest tell of all, and the one a personality prompt cannot
@@ -231,6 +259,6 @@ function finalizeReply(raw, finish, opts = {}) {
 }
 
 module.exports = {
-    transcript, needsName, typingDelay, deRobot, isRepeat,
+    transcript, needsName, typingDelay, deRobot, isRepeat, sameIdea, stripMadeUpLinks,
     finalizeReply, asksForLong, looksLikeLeak, hasCode, trimToSentence, WITTY_DECLINES,
 };
