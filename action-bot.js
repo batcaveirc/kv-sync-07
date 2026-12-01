@@ -7516,7 +7516,9 @@ function handleCommand(chan, nick, message) {
             reply(isImg ? 'Drawing it — a few seconds…' : 'Recording it…');
             (isImg ? media.image(what) : media.voiceClip(what)).then((got) => {
                 const url = isImg ? got : got.url;
-                if (isImg) chatSay(chan, `${nick}: 🎨 ${url}`); else sayAudio(chan, `${nick}: 🔊 ${url}`, got);
+                // Plain, never styled: a colour code closed right after a link can be read
+                // as part of it by some clients.
+                if (isImg) say(chan, `${nick}: 🎨 ${url}`); else sayAudio(chan, `${nick}: 🔊 ${url}`, got);
                 log('MEDIA', `${nick} ${isImg ? 'img' : 'speak'} → ${url}`);
             }).catch((e) => {
                 log('MEDIA', `${isImg ? 'img' : 'speak'} failed: ${e.message}`);
