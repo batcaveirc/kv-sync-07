@@ -208,6 +208,12 @@ jobs:
           # ,img (Cloudflare Workers AI, free daily allowance) and ,speak (Groq voice).
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WIT_TOKEN: ${{ secrets.WIT_TOKEN }}
+          # Optional repo variables (Settings → Variables): voice and its controls.
+          WIT_VOICE: ${{ vars.WIT_VOICE }}
+          WIT_STYLE: ${{ vars.WIT_STYLE }}
+          WIT_SPEED: ${{ vars.WIT_SPEED }}
+          WIT_PITCH: ${{ vars.WIT_PITCH }}
+          WIT_SHARE: ${{ vars.WIT_SHARE }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           # Phase 2+3 teamwork cadence. The heartbeat only fires when the bot
           # has told the partner NOTHING for a full window, so a bot that is

@@ -182,6 +182,17 @@ function groqKeys() {
 // English voices only (en_US/en_CA/en_GB); it answers in MP3 directly, so no
 // ffmpeg step. Returns null on any failure so Groq answers instead.
 const WIT_VOICE = process.env.WIT_VOICE || 'wit$Rebecca';
+// Wit's own controls, set per bot from the workflow: WIT_STYLE (default, soft,
+// formal, fast, projected), WIT_SPEED and WIT_PITCH (Wit's scale, 100 = normal).
+function witExtras() {
+    const x = {};
+    if (process.env.WIT_STYLE) x.style = String(process.env.WIT_STYLE);
+    for (const [k, env] of [['speed', 'WIT_SPEED'], ['pitch', 'WIT_PITCH']]) {
+        const n = Number(process.env[env]);
+        if (process.env[env] && Number.isFinite(n)) x[k] = n;
+    }
+    return x;
+}
 async function witAudio(text, f = fetch) {
     const token = String(process.env.WIT_TOKEN || '').trim();
     if (!token) return null;
@@ -189,7 +200,7 @@ async function witAudio(text, f = fetch) {
         const res = await f('https://api.wit.ai/synthesize?v=20240304', {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-            body: JSON.stringify({ q: String(text).slice(0, 280), voice: WIT_VOICE }),
+            body: JSON.stringify({ q: String(text).slice(0, 280), voice: WIT_VOICE, ...witExtras() }),
         });
         if (!res.ok) {
             const body = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
@@ -213,10 +224,11 @@ async function postClip(out, name, type, f) {
     return { url, size: out.length, type };
 }
 
-// Wit.ai and Groq take turns at random (owner, 2026-12-01: "keep groq and wit.ai
-// interchangeable randomly"); whichever is picked first, the other covers a failure.
+// Wit.ai first, Groq the fallback (owner, 2026-12-01, after first asking for a
+// random mix). WIT_SHARE < 1 brings the random mix back without a code change.
 async function voiceClip(text, f = fetch, rnd = Math.random) {
-    const witFirst = rnd() < Number(process.env.WIT_SHARE ?? 0.5);
+    const share = String(process.env.WIT_SHARE ?? '').trim();   // an unset repo variable arrives as ''
+    const witFirst = rnd() < (share === '' ? 1 : Number(share));   // owner 2026-12-01: Wit first, Groq the fallback
     if (witFirst) {
         const wit = await witAudio(text, f);
         if (wit) return postClip(wit, 'voice.mp3', 'audio/mpeg', f);
