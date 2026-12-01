@@ -2174,7 +2174,25 @@ function say(chan, msg) { rememberSaid(msg); chunk(msg).forEach((c) => send(`PRI
  */
 const FONT_CHANCE = Math.max(0, Math.min(1, Number(process.env.FONT_CHANCE ?? 0.3)));
 const talkLogged = new Map();
+/**
+ * A slash word that is not /me (owner, 2026-12-01): "/hugs you tightly babe" is
+ * what a person means as an ACTION — it becomes "/me hugs you tightly babe".
+ * A one- or two-letter one ("/i think", "/w") is just dropped. Pure (test/slashword.js).
+ */
+function slashToAction(msg) {
+    const t = String(msg == null ? '' : msg);
+    const m = /^(\s*(?:[^\s:]{2,30}:\s+)?)\/(?!me\s)([a-z]{1,15})\b\s*([\s\S]*)$/i.exec(t);
+    if (!m) return t;
+    const [, , word, rest] = m;
+    if (word.length <= 2) return rest.trim() ? `${m[1]}${rest}` : t;
+    return `/me ${word.toLowerCase()}${rest ? ' ' + rest : ''}`;
+}
+
 function chatSay(chan, msg) {
+    // FIRST, before anything copies the line (2026-12-01: this ran after
+    // `out = msg`, so the cleaned line was never the one sent — "/hugs you
+    // tightly babe" and "/i ..." reached the room as text).
+    msg = slashToAction(msg);
     let out = msg;
     // What she says herself (leakguard.talkBlock): lenient — adult talk passes;
     // only sexual+minor, "I'm a bot", typed commands and invented actions stop.
@@ -2186,9 +2204,6 @@ function chatSay(chan, msg) {
         }
         return;
     }
-    // "/i ..." or any other slash word except /me reached the room as text
-    // (owner, 2026-12-01). People type those into a client, never into chat.
-    msg = String(msg).replace(/^(\s*(?:[^\s:]{2,30}:\s+)?)\/(?!me\s)[a-z]{1,12}\s+/i, '$1');
     // "/me steals your fries" — an IRC action, like people do (owner, 2026-12-01).
     // ANYWHERE in the line, not just at the start (2026-12-01: "roya koji /me
     // tucking my hair ..." went out as text — the AI put a name first). What came
