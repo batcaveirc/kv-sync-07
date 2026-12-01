@@ -8736,8 +8736,11 @@ function handleLine(line) {
             if (tried === 4) {
                 log('ERR', `Locked out of ${chan} (${command}) after three attempts — giving up.`);
                 for (const o of config.owners) {
-                    notice(o, `\x0304[LOCKED OUT]\x03 I cannot get into ${chan} (${command}) `
-                        + 'and ChanServ will not let me in. A human needs to invite me.');
+                    // Say WHO was refused and WHY (2026-12-01: a 474 in both rooms,
+                    // and nothing said which nick or what the server's reason was).
+                    notice(o, `\x0304[LOCKED OUT]\x03 I cannot get into ${chan} (${command}: `
+                        + `${String(params[2] || '').slice(0, 80) || 'no reason given'}) as ${currentNick}`
+                        + ` — ChanServ will not let me in. A human needs to invite me.`);
                 }
             }
             return;
@@ -8745,7 +8748,7 @@ function handleLine(line) {
         if (command === '473') send(`PRIVMSG ChanServ :INVITE ${chan}`);
         else if (command === '474') send(`PRIVMSG ChanServ :UNBAN ${chan}`);
         else log('ERR', `${chan} has a key set — I cannot join without it.`);
-        log('WARN', `Locked out of ${chan} (${command}) — asked ChanServ (attempt ${tried}).`);
+        log('WARN', `Locked out of ${chan} (${command}: ${String(params[2] || '').slice(0, 80)}) as ${currentNick} — asked ChanServ (attempt ${tried}).`);
         setTimeout(() => { if (!members.has(key)) send(`JOIN ${chan}`); }, 4000);
         return;
     }
