@@ -2173,6 +2173,16 @@ function chatSay(chan, msg) {
         }
         return;
     }
+    // "/me steals your fries" — an IRC action, like people do (owner, 2026-12-01).
+    const act = /^\s*(?:[^\s:]{2,30}:\s+)?\/me\s+([\s\S]+)$/.exec(String(msg));
+    if (act) {
+        const body = act[1].replace(/\s+/g, ' ').trim().slice(0, 300);
+        lastActionAt = Date.now();
+        rememberSaid(body);
+        rememberSaid2(chan, currentNick, `/me ${body}`);
+        send(`PRIVMSG ${chan} :\x01ACTION ${body}\x01`);
+        return;
+    }
     try {
         // The owner's fonts on SOME lines, not every one: half of everything
         // she said was in a fancy font (Discord record, 16-30 Nov), which no
@@ -5832,7 +5842,8 @@ function replyIfAddressed(tgt, nick, msg) {
                 // reply already names them, and the room's own style when it is needed:
                 // "vikram idk", never "Vikram: ".
                 const named = new RegExp(`(^|[^\\w])${String(nick).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w]|$)`, 'i').test(r);
-                const line = aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) && !named ? `${String(nick).toLowerCase()} ${r}` : r);
+                const line = /^\s*\/me\s/.test(r) ? r
+                    : aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) && !named ? `${String(nick).toLowerCase()} ${r}` : r);
                 // And not in 400ms. An instant answer to everything is a tell
                 // no wording can hide.
                 setTimeout(() => { chatSay(tgt, line); replyPending.delete(pk); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
@@ -6003,6 +6014,7 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
         if (mem) messages.push({ role: 'system', content: mem });
         const known = require('./regulars').promptLine(who);
         if (known) messages.push({ role: 'system', content: known });
+        if (!opts.free && actionOk()) messages.push({ role: 'system', content: ACTION_HINT });
         // And about anyone they ASK about ("what do you know about maverickspirit"
         // got "i dont have any info", 2026-12-01). Up to two names.
         const regs = require('./regulars');
@@ -6340,6 +6352,13 @@ const hushedBy = new Map();         // nick(lower) -> when they told her to stop
 const hushed = (nick) => Date.now() - (hushedBy.get(String(nick).toLowerCase()) || 0) < 30 * 60000;
 const replyPending = new Set();     // nick(lower) with an answer on its way
 const replyNext = new Map();        // their latest line while that answer was being written
+// /me now and then (owner, 2026-12-01): at most once in 15 min, and only sometimes.
+let lastActionAt = 0;
+const ACTION_CHANCE = Math.max(0, Math.min(1, Number(process.env.ACTION_CHANCE ?? 0.25)));
+const ACTION_HINT = 'This time you MAY (only if it fits naturally) answer with an action instead of words, '
+    + 'the way people on IRC do: start your line with /me, e.g. "/me steals your fries" or "/me rolls her eyes at vikram". '
+    + 'Short and playful. Never write actions in asterisks.';
+const actionOk = () => Date.now() - lastActionAt > 15 * 60000 && Math.random() < ACTION_CHANCE;
 const convoWith = new Map();        // nick(lower) -> { chan, at }
 function talkingWith(nick, chan) {
     const c = convoWith.get(String(nick).toLowerCase());

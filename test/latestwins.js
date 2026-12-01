@@ -19,7 +19,7 @@ srv.listen(0, '127.0.0.1', async () => {
   const bot = spawn('node', ['-r', './convostub.js', '../action-bot.js'], { cwd: __dirname,
     env: { ...process.env, IRC_SERVER: '127.0.0.1', IRC_PORT: String(srv.address().port), IRC_TLS: 'off',
       IRC_NICK: 'Dracula', IRC_CHANNEL: '#batcave', OWNERS: 'vikram', GROQ_API_KEY: 'test', GEMINI_API_KEY: '', NICK_ROTATE: 'off',
-      AI_STATE_PATH: `${require('os').tmpdir()}/latest-${process.pid}.json`, TYPING_MAX_MS: '0', CONVO_STUB_DELAY_MS: '2500', YOUTUBE_API_KEY: 'yt',
+      AI_STATE_PATH: `${require('os').tmpdir()}/latest-${process.pid}.json`, TYPING_MAX_MS: '0', CONVO_STUB_DELAY_MS: '2500', YOUTUBE_API_KEY: 'yt', ACTION_CHANCE: '1', CONVO_STUB_ACTION: '1',
       SENTIENT_ON: 'off', RAID_GUARD: 'off', STRICT_NICKS: 'off', HOST_MODE: 'off', AUTOVOICE: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; bot.stdout.on('data', (d) => { log += d; }); bot.stderr.on('data', (d) => { log += d; });
@@ -32,6 +32,9 @@ srv.listen(0, '127.0.0.1', async () => {
   say('hi Dracula'); await wait(400); say('Dracula you there'); await wait(400); say('Dracula restart ho gyi kya');
   await wait(9000);
   c('three quick lines while she is writing get ONE reply, not three', room().length === 1, room().join(' | '));
+  // Owner 2026-12-01: "/me" like real chatters. With ACTION_CHANCE=1 the first
+  // reply may be an action: it must go out as a real IRC ACTION, no "nick:".
+  c('an action goes out as a real /me (CTCP ACTION)', room().some((l) => /:\x01ACTION throws a pillow at vikram\x01$/.test(l)), JSON.stringify(room()));
   c('…and she says why in the log', /answering their latest line instead/.test(log));
   // Owner 2026-12-01: "Never use fancy Unicode fonts or mIRC color codes."
   c('her chat is plain text: no colour codes, no fancy letters', room().length > 0
