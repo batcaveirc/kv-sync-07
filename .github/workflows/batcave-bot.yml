@@ -208,6 +208,8 @@ jobs:
           # ,img (Cloudflare Workers AI, free daily allowance) and ,speak (Groq voice).
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WIT_TOKEN: ${{ secrets.WIT_TOKEN }}
+          # What she knows about each regular (regulars.js). A SECRET: this repo is public.
+          USER_NOTES: ${{ secrets.USER_NOTES }}
           # Optional repo variables (Settings → Variables): voice and its controls.
           WIT_VOICE: ${{ vars.WIT_VOICE }}
           WIT_STYLE: ${{ vars.WIT_STYLE }}

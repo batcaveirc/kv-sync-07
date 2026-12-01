@@ -5976,6 +5976,8 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
     try {
         const mem = memoryForPrompt(who);
         if (mem) messages.push({ role: 'system', content: mem });
+        const known = require('./regulars').promptLine(who);
+        if (known) messages.push({ role: 'system', content: known });
     } catch (e) { /* memory must never block an answer */ }
     // Drop our OWN name if the line opens by addressing us ("DarkCloud: wlcm"),
     // so the model answers the SPEAKER, not itself. Live bug: Lucifer typed
