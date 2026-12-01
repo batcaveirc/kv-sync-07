@@ -1,0 +1,20 @@
+name: Edge TTS probe
+# One-shot: does Microsoft Edge's read-aloud voice (edge-tts) answer from a
+# GitHub runner, for Hindi and Hinglish? Prints only sizes and formats.
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install -q edge-tts
+          edge-tts --list-voices | grep -E "^(hi-IN|en-IN)" | awk '{print "  "$1, $2}'
+          t1='तुम कैसे हो, आज क्या कर रहे हो?'
+          t2='arre yaar kya hua, aaj itni der se kyun aaye?'
+          for v in hi-IN-SwaraNeural en-IN-NeerjaNeural; do
+            for t in "$t1" "$t2"; do
+              if edge-tts --voice "$v" --text "$t" --write-media o.mp3 2>err.txt; then
+                echo "$v: OK $(wc -c < o.mp3) bytes, $(file -b o.mp3 | cut -c1-30)"
+              else echo "$v: FAILED $(head -c 200 err.txt)"; fi
+            done
+          done
