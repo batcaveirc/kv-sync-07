@@ -5974,7 +5974,9 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
         // A leaked planning note or a sentence cut in half is worth one more
         // try (a healthy provider, a different sample) — never worth posting.
         let r = shape(await ask());
-        if (!r.text && (r.why === 'leak' || r.why === 'cut')) {
+        // 'empty' too: KissChat 2026-11-30, "lauren33 guest77 sounds daft dont you
+        // think" got an empty answer and silence. The retry rolls the provider again.
+        if (!r.text && (r.why === 'leak' || r.why === 'cut' || r.why === 'empty')) {
             log('AI', `Reply to ${who} discarded (${r.why}) — asking once more.`);
             r = shape(await ask());
         }
