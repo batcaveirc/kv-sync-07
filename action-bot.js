@@ -5762,7 +5762,7 @@ function replyIfAddressed(tgt, nick, msg) {
                 // Name them only when somebody else has spoken since, so the
                 // room can tell who is being answered. "nick: " on every line
                 // is something no person types.
-                const since = (recentSaid.get(chanKey(tgt)) || []).filter((e) => e && e.at > askedAt);
+                const since = (recentSaid.get(chanKey(tgt)) || []).filter((e) => e && e.at >= askedAt);   // >=: same-ms lines count; needsName skips the asker
                 // 2026-11-30 (KissChat): "Vikram: Sure thing, Vikram." — no prefix when the
                 // reply already names them, and the room's own style when it is needed:
                 // "vikram idk", never "Vikram: ".
