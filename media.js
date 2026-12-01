@@ -133,6 +133,10 @@ async function probe(f = fetch) {
             out.push(`Cloudflare token: ${r.ok ? (j?.result?.status || 'ok') : `HTTP ${r.status}`}`);
         } catch (e) { out.push(`Cloudflare: ${e.message}`); }
     }
+    if (process.env.WIT_TOKEN) {
+        const b = await witAudio('ok', f);
+        out.push(`Wit.ai voice: ${b ? 'OK' : (witAudio.last || 'failed')}`);
+    } else out.push('Wit.ai voice: no WIT_TOKEN');
     for (const [i, key] of groqKeys().entries()) {
         try {
             const r = await f('https://api.groq.com/openai/v1/audio/speech', {
@@ -174,9 +178,60 @@ function groqKeys() {
         .map((k) => String(k || '').trim()).filter(Boolean))];
 }
 
-async function voiceClip(text, f = fetch) {
+// Wit.ai (Meta) speech, tried first when WIT_TOKEN is set (owner, 2026-12-01).
+// English voices only (en_US/en_CA/en_GB); it answers in MP3 directly, so no
+// ffmpeg step. Returns null on any failure so Groq answers instead.
+const WIT_VOICE = process.env.WIT_VOICE || 'wit$Rebecca';
+async function witAudio(text, f = fetch) {
+    const token = String(process.env.WIT_TOKEN || '').trim();
+    if (!token) return null;
+    try {
+        const res = await f('https://api.wit.ai/synthesize?v=20240304', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+            body: JSON.stringify({ q: String(text).slice(0, 280), voice: WIT_VOICE }),
+        });
+        if (!res.ok) {
+            const body = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+            witAudio.last = `HTTP ${res.status} ${body.slice(0, 90)}`;
+            console.log(`[voice] Wit.ai refused (${witAudio.last})`);
+            return null;
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 100) { console.log('[voice] Wit.ai returned no audio'); return null; }
+        witAudio.last = 'OK';
+        return buf;
+    } catch (e) { console.log(`[voice] Wit.ai failed (${e.message})`); return null; }
+}
+
+async function postClip(out, name, type, f) {
+    let url = '';
+    try { url = await kiwiUpload(out, name, type, f); } catch (e) {
+        if (!kiwiUpload.warned) { kiwiUpload.warned = true; console.log(`[voice] room file service refused, using a public host: ${e.message}`); }
+    }
+    if (!url) url = await upload(out, name, f);
+    return { url, size: out.length, type };
+}
+
+// Wit.ai and Groq take turns at random (owner, 2026-12-01: "keep groq and wit.ai
+// interchangeable randomly"); whichever is picked first, the other covers a failure.
+async function voiceClip(text, f = fetch, rnd = Math.random) {
+    const witFirst = rnd() < Number(process.env.WIT_SHARE ?? 0.5);
+    if (witFirst) {
+        const wit = await witAudio(text, f);
+        if (wit) return postClip(wit, 'voice.mp3', 'audio/mpeg', f);
+        return groqClip(text, f);
+    }
+    try { return await groqClip(text, f); } catch (e) {
+        const wit = await witAudio(text, f);
+        if (wit) { console.log(`[voice] Groq failed (${e.message.slice(0, 80)}) — Wit.ai answered`); return postClip(wit, 'voice.mp3', 'audio/mpeg', f); }
+        throw e;
+    }
+}
+
+async function groqClip(text, f = fetch) {
     const keys = groqKeys();
-    if (!keys.length) throw Object.assign(new Error('voice is not set up (Groq key missing)'), { setup: true });
+    if (!keys.length) throw Object.assign(new Error('voice is not set up (no WIT_TOKEN or Groq key)'), { setup: true });
     let res = null; const errs = [];
     for (const [i, key] of keys.entries()) {
         res = await f('https://api.groq.com/openai/v1/audio/speech', {
@@ -200,12 +255,7 @@ async function voiceClip(text, f = fetch) {
     }
     const out = mp3 || buf; const name = mp3 ? 'voice.mp3' : 'voice.wav';
     const type = mp3 ? 'audio/mpeg' : 'audio/wav';
-    let url = '';
-    try { url = await kiwiUpload(out, name, type, f); } catch (e) {
-        if (!kiwiUpload.warned) { kiwiUpload.warned = true; console.log(`[voice] room file service refused, using a public host: ${e.message}`); }
-    }
-    if (!url) url = await upload(out, name, f);
-    return { url, size: out.length, type };
+    return postClip(out, name, type, f);
 }
 
 /** The link only (callers that just post a URL). */
