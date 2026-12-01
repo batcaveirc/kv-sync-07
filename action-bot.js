@@ -5752,6 +5752,16 @@ function addressLine(nick, r) {
     return `${nick}: ${r}`;
 }
 
+/** A plain reason for a failed ,img / ,speak — never the service or its raw error. */
+function mediaFailLine(e, isImg, owner) {
+    const m = String((e && e.message) || '');
+    const what = isImg ? 'picture' : 'voice clip';
+    if (/nsfw|explicit|unsafe|safety|policy|flagged/i.test(m)) return `That ${what} got blocked as too explicit — try wording it differently.`;
+    if (e && e.setup) return owner ? `${isImg ? 'Pictures' : 'Voice'} are not set up yet — a key is missing (details in the run log).` : 'That is not available right now.';
+    if (/\b(402|429)\b|quota|rate.?limit|credit|balance|too many/i.test(m)) return `Out of free ${what}s for now — try again later.`;
+    return `The ${what} did not come out — try again in a minute.`;
+}
+
 /** "drop that arijit new song" -> "arijit new song"; '' when it is not a song request. */
 function songRequest(msg, me = '') {
     let t = String(msg || '').trim();
@@ -5806,6 +5816,9 @@ function replyIfAddressed(tgt, nick, msg) {
             // "drop that arijit new song", "play tum hi ho": a real link from
             // YouTube, never one the AI makes up (2026-12-01: a "placeholder").
             const song = songRequest(msg, currentNick);
+            // Each search spends ~1% of the free daily YouTube quota: 4 an hour a person.
+            const songLimit = song && !isOwner(nick) ? mediaLimits.ok('song', nick, 4, 0) : '';
+            if (song && config.youtubeKey && songLimit) { notice(nick, songLimit); return true; }
             if (song && config.youtubeKey) {
                 ytFind(song).then((y) => {
                     if (y && y.line) { say(tgt, `${nick}: ${y.line}`); log('INFO', `${nick} asked for "${song}" — posted it`); }
@@ -7646,10 +7659,10 @@ function handleCommand(chan, nick, message) {
                 log('MEDIA', `${nick} ${isImg ? 'img' : 'speak'} → ${url}`);
             }).catch((e) => {
                 log('MEDIA', `${isImg ? 'img' : 'speak'} failed: ${e.message}`);
-                // The owner gets the real reason; everyone else a plain line.
-                reply(e.setup ? (owner ? `Not set up yet — ${e.message}.` : 'That is not available right now.')
-                    : owner ? `It failed: ${String(e.message).slice(0, 220)}`
-                    : (isImg ? 'The picture did not come out — try again in a minute.' : 'The voice did not come out — try again in a minute.'));
+                // A plain reason, never the raw error: it named the service and
+                // pasted its JSON (owner, 2026-12-01: "it shouldnt show what ai it
+                // uses"). The full error is in the run log above.
+                reply(mediaFailLine(e, isImg, owner));
             });
             break;
         }
