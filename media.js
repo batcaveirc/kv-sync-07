@@ -166,7 +166,10 @@ async function image(prompt, f = fetch) {
     const j = await res.json();
     const b64 = j?.result?.image || j?.image;        // the docs show either shape
     if (!b64) throw new Error('Cloudflare returned no image');
-    return upload(Buffer.from(b64, 'base64'), 'img.jpg', f);
+    // The room's own file service first, like Andromeda's .img: the web chat
+    // shows the picture in place (owner, 2026-12-01: ".img is showing direct
+    // picture which is good do the same for ,img"). Public hosts if it refuses.
+    return (await postClip(Buffer.from(b64, 'base64'), 'img.jpg', 'image/jpeg', f)).url;
 }
 
 // Every Groq key we hold, in order. Voice needs the Orpheus terms accepted by

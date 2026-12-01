@@ -16,7 +16,12 @@ const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? 'PASS' : 'FA
     const url = await M.image('a bat flying over Mumbai at night', fake);
     c('a picture comes back as a link', url === 'https://litter.catbox.moe/abc123.jpg', url);
     c('…from Cloudflare FLUX on the owner\'s account', /accounts\/acct\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell/.test(calls[0].url) && calls[0].o.headers.Authorization === 'Bearer cf');
-    c('…uploaded for 72 hours', calls[1].url.includes('litterbox') && calls[1].o.body.get('time') === '72h');
+    // CHANGED ON PURPOSE 2026-12-01: the room's own file service is tried first
+    // (the web chat shows the picture in place); here it refuses, so the public
+    // host takes it.
+    c('…the room\'s file service is tried first', calls[1].url.includes('kiwiirc'));
+    const lb = calls.find((x) => x.url.includes('litterbox'));
+    c('…and when it refuses, uploaded for 72 hours', lb && lb.o.body.get('time') === '72h');
     calls.length = 0;
     await M.voice('hello room', fake);
     const vb = JSON.parse(calls[0].o.body);

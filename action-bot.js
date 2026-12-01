@@ -6303,7 +6303,13 @@ function inConvo(nick, chan, msg) {
     const others = [...(members.get(chanKey(chan)) || [])]
         .map((n) => String(n).replace(/^[~&@%+]+/, '').toLowerCase())
         .filter((n) => n && !isMe(n) && n !== String(nick).toLowerCase());
-    return !others.some((n) => words.has(n));
+    if (others.some((n) => words.has(n))) return false;
+    // Or the part of a nick people actually type: "spirit" for MaverickSpirit90
+    // (2026-12-01). 5+ letters, opening or closing the nick, so "real" never
+    // hides m2m_real_meet.
+    const stems = others.map((n) => n.replace(/[^a-z]/g, '')).filter(Boolean);
+    return ![...words].some((w) => w.length >= 5 && /^[a-z]+$/.test(w)
+        && stems.some((st) => st !== w && (st.startsWith(w) || st.endsWith(w))));
 }
 
 function addressedToUs(text) {

@@ -28,8 +28,11 @@ srv.listen(0, '127.0.0.1', async () => {
   const room = () => out.filter((l) => l.startsWith('PRIVMSG #batcave '));
   out.length = 0;
   sock.write(':megha!m@h PRIVMSG #batcave :,img a bat over Mumbai at night\r\n'); await wait(2500);
-  c('a picture is posted in the room as a link, naming who asked', room().some((l) => /megha.*🎨.*https:\/\/litter\.catbox\.moe\/zz9\.jpg/.test(l)), room().join(' | '));
-  c('the link itself is not restyled (still clickable)', room().some((l) => l.includes('https://litter.catbox.moe/zz9.jpg')));
+  // CHANGED ON PURPOSE 2026-12-01: pictures go to the room's file service
+  // first (shown in place in the web chat), like Andromeda's .img.
+  const pic = /https:\/\/kiwiirc\.hybridirc\.com\/files\/\S+\/img\.jpg|https:\/\/litter\.catbox\.moe\/zz9\.jpg/;
+  c('a picture is posted in the room as a link, naming who asked', room().some((l) => /megha.*🎨/.test(l) && pic.test(l)), room().join(' | '));
+  c('the link itself is not restyled (still clickable)', room().some((l) => pic.test(l) && !/\x03/.test(l)));
   out.length = 0;
   sock.write(':megha!m@h PRIVMSG #batcave :,speak hello everyone\r\n'); await wait(2500);
   // 2026-11-30: voice goes to the room's own file service and carries the web
