@@ -17,7 +17,7 @@ const DEF = Object.freeze({
     mentionGap: 2 * MIN,
     freeGap: Math.max(MIN, Number(process.env.AWAY_FREE_GAP_MS) || 3 * MIN),
     freeChance: Math.min(1, Math.max(0, Number(process.env.AWAY_FREE_CHANCE) || 0.35)),
-    oursQuiet: 45000,
+    oursQuiet: Math.max(0, Number(process.env.AWAY_OURS_QUIET_MS) || 45000),
 });
 
 class Away {

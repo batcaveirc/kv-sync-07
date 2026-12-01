@@ -115,6 +115,10 @@ function deRobot(text, rnd = Math.random) {
     if (t.length <= 42) t = t.replace(/\.$/, '');
     // A model that opens with "Ah," or "Well," every time is its own tell.
     t = t.replace(/^(ah|well|indeed|alas|ahh),?\s+/i, (m) => (rnd() < 0.7 ? '' : m));
+    // Helpdesk openers ("Sure thing, Vikram. We'll see...", KissChat 2026-11-30),
+    // with the name that usually trails them. Kept when nothing would be left.
+    const cut = t.replace(/^(sure thing|of course|absolutely|certainly|no problem)[,!.]?\s+([A-Za-z0-9_|-]{2,20}[,.!]\s+)?/i, '');
+    if (cut.length >= 2) t = cut;
     return t.trim();
 }
 

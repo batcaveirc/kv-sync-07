@@ -15,9 +15,12 @@ const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf
     } });
 });
 srv.listen(0, '127.0.0.1', async () => {
+  // AWAY_OURS_QUIET_MS: since 725f55f her own lines are in the room record, so the
+  // 45s "don't speak twice in a row" guard now (rightly) sees her answer to megha
+  // 3s before the free-join case. The test shortens the guard instead of waiting.
   const bot = spawn('node', ['-r', `${__dirname}/chatstub.js`, '../action-bot.js'], { cwd: __dirname,
     env: { ...process.env, IRC_SERVER: '127.0.0.1', IRC_PORT: String(srv.address().port), IRC_TLS: 'off',
-      IRC_NICK: 'Dracula', IRC_CHANNEL: '#batcave', OWNERS: 'vikram,vampire', AWAY_FREE_CHANCE: '1', AWAY_FREE_GAP_MS: '60000', TYPING_MAX_MS: '0', GROQ_API_KEY: 'k', GEMINI_API_KEY: '',
+      IRC_NICK: 'Dracula', IRC_CHANNEL: '#batcave', OWNERS: 'vikram,vampire', AWAY_FREE_CHANCE: '1', AWAY_FREE_GAP_MS: '60000', AWAY_OURS_QUIET_MS: '1000', TYPING_MAX_MS: '0', GROQ_API_KEY: 'k', GEMINI_API_KEY: '',
       SENTIENT_ON: 'off', RAID_GUARD: 'off', STRICT_NICKS: 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; bot.stdout.on('data', (d) => { log += d; }); bot.stderr.on('data', (d) => { log += d; });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));

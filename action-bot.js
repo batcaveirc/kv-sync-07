@@ -5719,6 +5719,66 @@ function addressLine(nick, r) {
     return `${nick}: ${r}`;
 }
 
+// Her answer to a line aimed at her, or a follow-up in a conversation she is
+// in. ONE path for home and guest rooms (2026-11-30: the KissChat room is a
+// guest room and still ran an older copy - "Vikram: " on every reply, no
+// follow-ups, no hush, a dropped reply never retried). True when handled.
+function replyIfAddressed(tgt, nick, msg) {
+    // Told to stop, she stops: no reply, and no follow-ups for 30 minutes
+    // unless they call her by name again.
+    if ((addressedToUs(msg) || talkingWith(nick, tgt)) && TOLD_TO_STOP.test(msg)) {
+        hushedBy.set(String(nick).toLowerCase(), Date.now());
+        convoWith.delete(String(nick).toLowerCase());
+        log('INFO', `${nick} told me to stop — going quiet with them.`);
+        return true;
+    }
+    if (addressedToUs(msg)) hushedBy.delete(String(nick).toLowerCase());
+    const followUp = !addressedToUs(msg) && inConvo(nick, tgt, msg)
+        && !hushed(nick) && !replyPending.has(String(nick).toLowerCase()) && !ACK_ONLY.test(msg);
+    if (followUp) log('INFO', `${nick} is still talking to me — answering without my name`);
+    if (addressedToUs(msg) || followUp) {
+        const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
+        const speaker = followUp ? null : firstNamed(msg, everyBot);
+        // Her mood: in a quiet spell she lets some passing small talk go,
+        // like a person half-watching the room — and spends no AI call on
+        // it. Never an owner, never a question (mood.js).
+        const passes = (!speaker || isMe(speaker))
+            && !isMe(String(msg).trim().split(/[\s,:]+/)[0] || '')
+            && !talkingWith(nick, tgt)
+            && mood.letPass({ owner: isOwner(nick), question: /\?|^\s*\S+[,:]?\s*(what|why|how|who|where|when|which|can|could|will|would|do|does|did|is|are|kya|kaise|kaun|kyu|kab|kahan)\b/i.test(msg) || requestTarget(msg, nick, tgt) != null });
+        if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
+        if ((!speaker || isMe(speaker)) && !passes) {
+            // A time, not a list position: the list drops lines older than 10 min and
+            // caps at 300, so in a busy room a position pointed past the end.
+            const askedAt = Date.now();
+            // One answer at a time per person: two quick lines ("im good",
+            // "all well babe") got two near-identical replies 4s apart.
+            const pk = String(nick).toLowerCase();
+            if (replyPending.has(pk)) return true;
+            replyPending.add(pk);
+            setTimeout(() => replyPending.delete(pk), 20000);
+            getAIResponse(msg, nick, tgt).then((r) => {
+                if (!r) { replyPending.delete(pk); return; }
+                // Name them only when somebody else has spoken since, so the
+                // room can tell who is being answered. "nick: " on every line
+                // is something no person types.
+                const since = (recentSaid.get(chanKey(tgt)) || []).filter((e) => e && e.at > askedAt);
+                // 2026-11-30 (KissChat): "Vikram: Sure thing, Vikram." — no prefix when the
+                // reply already names them, and the room's own style when it is needed:
+                // "vikram idk", never "Vikram: ".
+                const named = new RegExp(`(^|[^\\w])${String(nick).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w]|$)`, 'i').test(r);
+                const line = aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) && !named ? `${String(nick).toLowerCase()} ${r}` : r);
+                // And not in 400ms. An instant answer to everything is a tell
+                // no wording can hide.
+                setTimeout(() => { chatSay(tgt, line); replyPending.delete(pk); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
+                           typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
+            });
+        }
+        return true;
+    }
+    return false;
+}
+
 // --- Witty AI reply (for mentions when sentient mode is off) ---
 async function getAIResponse(prompt, who, chan, opts = {}) {
     if (!config.groqKey && !config.geminiKey && !config.pollinationsKey) return null;
@@ -5763,7 +5823,9 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             + 'You are a PERSON in a conversation, not an assistant answering a ticket.\n'
             + `The line you are given is "<speaker>: <message>". Reply TO the speaker. If `
             + `the message opens with your own nick (${currentNick}), that person is `
-            + `addressing YOU — never address or thank yourself.\n`
+            + `addressing YOU — never address or thank yourself. ${currentNick} (any case, anywhere in a `
+            + `line, even "${currentNick} is nice, she will...") is YOU: answer as I/me, never talk about `
+            + `yourself as "she" or by your nick. Never open with "Sure thing", "Of course" or "Absolutely".\n`
             + 'HOW YOU TALK: like somebody typing quickly in a chat window. Usually '
             + 'one line, often under twelve words. No stage directions, no asterisks, '
             + 'no emoji unless the room is using them. Do not start with the person\'s '
@@ -9561,17 +9623,7 @@ function handleLine(line) {
                     if (sentientMode) sentientModeration(tgt, nick, msg);
                 } catch (e) { log('MOD', `guest moderation in ${tgt}: ${e.message}`); }
             }
-            if (isAiEnabled(tgt) && addressedToUs(msg)) {
-                const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
-                const speaker = firstNamed(msg, everyBot);
-                if (!speaker || isMe(speaker)) {
-                    getAIResponse(msg, nick, tgt).then((r) => {
-                        if (!r) return;
-                        setTimeout(() => chatSay(tgt, addressLine(nick, r)),
-                                   typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
-                    });
-                }
-            }
+            if (isAiEnabled(tgt)) replyIfAddressed(tgt, nick, msg);
             return;
         }
         // A bare-number guess in the games room, consumed before the chat
@@ -9637,52 +9689,7 @@ function handleLine(line) {
         // people talk (owner, 2026-11-30: "hi umbra9" ... "how will we do
         // that" went unanswered until he repeated the name).
         // "stop talking to me now" — and she kept talking (live 2026-11-30).
-        // Told to stop, she stops: no reply, and no follow-ups for 30 minutes
-        // unless they call her by name again.
-        if ((addressedToUs(msg) || talkingWith(nick, tgt)) && TOLD_TO_STOP.test(msg)) {
-            hushedBy.set(String(nick).toLowerCase(), Date.now());
-            convoWith.delete(String(nick).toLowerCase());
-            log('INFO', `${nick} told me to stop — going quiet with them.`);
-            return;
-        }
-        if (addressedToUs(msg)) hushedBy.delete(String(nick).toLowerCase());
-        const followUp = !addressedToUs(msg) && inConvo(nick, tgt, msg)
-            && !hushed(nick) && !replyPending.has(String(nick).toLowerCase()) && !ACK_ONLY.test(msg);
-        if (followUp) log('INFO', `${nick} is still talking to me — answering without my name`);
-        if (addressedToUs(msg) || followUp) {
-            const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
-            const speaker = followUp ? null : firstNamed(msg, everyBot);
-            // Her mood: in a quiet spell she lets some passing small talk go,
-            // like a person half-watching the room — and spends no AI call on
-            // it. Never an owner, never a question (mood.js).
-            const passes = (!speaker || isMe(speaker))
-                && !isMe(String(msg).trim().split(/[\s,:]+/)[0] || '')
-                && !talkingWith(nick, tgt)
-                && mood.letPass({ owner: isOwner(nick), question: /\?|^\s*\S+[,:]?\s*(what|why|how|who|where|when|which|can|could|will|would|do|does|did|is|are|kya|kaise|kaun|kyu|kab|kahan)\b/i.test(msg) || requestTarget(msg, nick, tgt) != null });
-            if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
-            if ((!speaker || isMe(speaker)) && !passes) {
-                const askedAt = recentSaid.get(chanKey(tgt))?.length || 0;
-                // One answer at a time per person: two quick lines ("im good",
-                // "all well babe") got two near-identical replies 4s apart.
-                const pk = String(nick).toLowerCase();
-                if (replyPending.has(pk)) return;
-                replyPending.add(pk);
-                setTimeout(() => replyPending.delete(pk), 20000);
-                getAIResponse(msg, nick, tgt).then((r) => {
-                    if (!r) { replyPending.delete(pk); return; }
-                    // Name them only when somebody else has spoken since, so the
-                    // room can tell who is being answered. "nick: " on every line
-                    // is something no person types.
-                    const since = (recentSaid.get(chanKey(tgt)) || []).slice(askedAt);
-                    const line = aimedReplies.has(r) ? addressLine(nick, r) : (needsName(since, nick) ? `${nick}: ${r}` : r);
-                    // And not in 400ms. An instant answer to everything is a tell
-                    // no wording can hide.
-                    setTimeout(() => { chatSay(tgt, line); replyPending.delete(pk); convoWith.set(String(nick).toLowerCase(), { chan: chanKey(tgt), at: Date.now() }); },
-                               typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 5200)));
-                });
-            }
-            return;
-        }
+        if (replyIfAddressed(tgt, nick, msg)) return;
         // Owner away (away.js): answer mentions of the owner, and join in on
         // our own now and then — only in the main room, only while no owner
         // nick is present.

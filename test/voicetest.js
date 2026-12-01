@@ -67,6 +67,10 @@ c('a cap below the floor still wins', typingDelay('k', () => 0, 50) <= 50,
   String(typingDelay('k', () => 0, 50)));
 
 console.log('\n— the document polish comes off —');
+// KissChat 2026-11-30: "Sure thing, Vikram. We'll see what she has in store".
+c('helpdesk openers and the name after them go', deRobot("Sure thing, Vikram. We'll see", () => 1) === "We'll see",
+  deRobot("Sure thing, Vikram. We'll see", () => 1));
+c('…but a bare "sure, why not" stays', deRobot('sure, why not', () => 1) === 'sure, why not');
 c('stage directions go', deRobot('*smiles darkly* haan bol', () => 1) === 'haan bol',
   deRobot('*smiles darkly* haan bol', () => 1));
 c('a name the model echoed at the front goes',

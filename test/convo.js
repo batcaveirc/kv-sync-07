@@ -43,6 +43,21 @@ srv.listen(0, '127.0.0.1', async () => {
   c('"stop talking to me now" gets no reply', (await line('stop talking to me now')).length === 0);
   c('and she stays quiet after it', (await line('what a weirdo')).length === 0);
   c('until he calls her by name again', (await line('Dracula ok come back')).length > 0);
+  // KissChat (2026-11-30): a ,join'd guest room ran an older reply path —
+  // "Vikram: " on every line, no follow-ups. Now it is the same path.
+  sock.write(':boss!b@h PRIVMSG #batcave :,join #kiss\r\n'); await wait(800);
+  sock.write(':boss!b@h PRIVMSG #batcave :,ai on #kiss\r\n'); await wait(800);
+  const kiss = async (t, who = 'Meera', ms = 6000) => { out.length = 0; sock.write(`:${who}!v@h PRIVMSG #kiss :${t}\r\n`); await wait(ms);
+    return out.filter((l) => /^PRIVMSG #kiss /.test(l)); };
+  const k1 = await kiss('Dracula you there');
+  c('a guest room is answered', k1.length > 0, log.split('\n').slice(-6).join(' / '));
+  c('…without "Meera:" when nobody else spoke', k1.length > 0 && !/:Meera: /i.test(k1[0]), k1[0]);
+  c('a follow-up without her name is answered in a guest room too', (await kiss('how was your day')).length > 0);
+  out.length = 0;
+  sock.write(':Meera!v@h PRIVMSG #kiss :Dracula tell me something\r\n');
+  sock.write(':treefitty!t@h PRIVMSG #kiss :he keeps replying in german\r\n'); await wait(6000);
+  const k3 = out.filter((l) => /^PRIVMSG #kiss /.test(l));
+  c('with others talking she names her the way the room does ("meera …", no colon)', k3.length > 0 && /^PRIVMSG #kiss :meera (?!:)/.test(k3[0]), k3[0]);
   bot.kill(); srv.close();
   console.log(f ? `\n${f} FAILED` : '\nALL PASS'); process.exit(f ? 1 : 0);
 });

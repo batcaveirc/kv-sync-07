@@ -2,7 +2,9 @@
 // refuses to repeat itself, so a fixed reply would read as "no answer").
 const orig = global.fetch;
 const LINES = ['we wing it, obviously', 'step one: snacks. step two: chaos', 'trust me, it will work out',
-  'honestly no idea, but I am in', 'ask me again after chai'];
+  'honestly no idea, but I am in', 'ask me again after chai', 'my day was long, coffee carried me',
+  'wait which game was that', 'germans do love a long word', 'pizza later maybe', 'that sounds like a mess tbh',
+  'cant believe it is december already', 'my phone is on two percent', 'tell me the full story then'];
 let n = 0;
 global.fetch = async (url, opts) => {
   if (String(url).includes('api.groq.com')) {
