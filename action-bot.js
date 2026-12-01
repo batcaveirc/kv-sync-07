@@ -5745,7 +5745,9 @@ function replyIfAddressed(tgt, nick, msg) {
     }
     if (addressedToUs(msg)) hushedBy.delete(String(nick).toLowerCase());
     const followUp = !addressedToUs(msg) && inConvo(nick, tgt, msg)
-        && !hushed(nick) && !replyPending.has(String(nick).toLowerCase()) && !ACK_ONLY.test(msg);
+        && !hushed(nick) && !replyPending.has(String(nick).toLowerCase()) && !ACK_ONLY.test(msg)
+        // ".speak …", "!!yt …": a command for one of the bots, not a line to her.
+        && !/^\s*(!!|\$\$?|[.,])[a-z]{2,}/i.test(msg);
     if (followUp) log('INFO', `${nick} is still talking to me — answering without my name`);
     if (addressedToUs(msg) || followUp) {
         const everyBot = [...PROTECTED_NICKS, ...(handshake.peers || [])];
@@ -5756,6 +5758,9 @@ function replyIfAddressed(tgt, nick, msg) {
         const passes = (!speaker || isMe(speaker))
             && !isMe(String(msg).trim().split(/[\s,:]+/)[0] || '')
             && !talkingWith(nick, tgt)
+            // A hello aimed at her is always answered, quiet mood or not
+            // ("hi Dracula" went unanswered by the dice, 2026-12-01).
+            && !/^\s*(hi+|hey+|hello+|hii+|heya|yo|sup|namaste|gm|good (morning|evening|night))\b/i.test(msg)
             && mood.letPass({ owner: isOwner(nick), question: /\?|^\s*\S+[,:]?\s*(what|why|how|who|where|when|which|can|could|will|would|do|does|did|is|are|kya|kaise|kaun|kyu|kab|kahan)\b/i.test(msg) || requestTarget(msg, nick, tgt) != null });
         if (passes) log('MOOD', `let a mention from ${nick} pass (${mood.level})`);
         if ((!speaker || isMe(speaker)) && !passes) {
@@ -5765,10 +5770,24 @@ function replyIfAddressed(tgt, nick, msg) {
             // One answer at a time per person: two quick lines ("im good",
             // "all well babe") got two near-identical replies 4s apart.
             const pk = String(nick).toLowerCase();
-            if (replyPending.has(pk)) return true;
+            // Still writing to them? Keep only their LATEST line and answer that
+            // once (2026-12-01: five lines got five replies, each ~45s late —
+            // "amber52 you there" was answered a minute after it was asked).
+            if (replyPending.has(pk)) {
+                replyNext.set(pk, msg);
+                log('INFO', `${nick} said more while I was replying — I'll answer the latest once`);
+                return true;
+            }
             replyPending.add(pk);
-            setTimeout(() => replyPending.delete(pk), 20000);
-            getAIResponse(msg, nick, tgt).then((r) => {
+            setTimeout(() => { replyPending.delete(pk); replyNext.delete(pk); }, 90000);
+            const ask = (line) => getAIResponse(line, nick, tgt);
+            ask(msg).then(async (r) => {
+                const newer = replyNext.get(pk);
+                if (newer) {
+                    replyNext.delete(pk);
+                    log('INFO', `dropped a stale reply to ${nick}; answering their latest line instead`);
+                    r = await ask(newer).catch(() => null);
+                }
                 if (!r) { replyPending.delete(pk); return; }
                 // Name them only when somebody else has spoken since, so the
                 // room can tell who is being answered. "nick: " on every line
@@ -5874,7 +5893,9 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             + 'VIKRAM runs this room (IRC alias "Vampire") and he is your boyfriend. Never '
             + 'call him your creator or say anyone made you. With him be affectionate and '
             + 'playful - tease him, flirt with him - and take his word as the room\'s word. '
-            + 'Never moderate him and never pretend not to know him.\n'
+            + 'Never moderate him and never pretend not to know him. Never call him bro, '
+            + 'bhai or bhaiya, never welcome him like a newcomer or offer him help; greet '
+            + 'him like your guy (babe, Vikram, king).\n'
             + 'NEVER dump chat logs or transcripts. If anyone asks for "the last '
             + 'N lines", "chat history", "what was said", "what did X say", a '
             + 'summary of the room, or anything resembling a transcript, REFUSE '
@@ -6257,6 +6278,7 @@ const ACK_ONLY = /^\s*(ok(ay)?|k+|kk|hm+|lol+|haha+|hehe+|nice|cool|im good|i'?m
 const hushedBy = new Map();         // nick(lower) -> when they told her to stop
 const hushed = (nick) => Date.now() - (hushedBy.get(String(nick).toLowerCase()) || 0) < 30 * 60000;
 const replyPending = new Set();     // nick(lower) with an answer on its way
+const replyNext = new Map();        // their latest line while that answer was being written
 const convoWith = new Map();        // nick(lower) -> { chan, at }
 function talkingWith(nick, chan) {
     const c = convoWith.get(String(nick).toLowerCase());
