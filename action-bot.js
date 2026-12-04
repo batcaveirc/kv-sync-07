@@ -59,9 +59,17 @@ const mediaLimits = new media.Limiter();
 const { BanList, githubSaver, isPlainMask, isRangeMask } = require('./banlist');
 // The ban list kept on GitHub (banlist.js): loaded from the BANLIST variable,
 // saved back through the GitHub API with GH_PAT.
+// Saved lists are SEALED (AES-256-GCM, MEMORY_KEY) when the key is set: the repo
+// and its run logs are public, and a repo variable is printed in those logs —
+// with real users' hosts in it (open since 2026-12-01). A plain older value is
+// read once and written back sealed.
+const { OwnerMemory, seal: sealVar, open: openVar } = require('./ownermemory');
+const openOr = (v) => { try { return openVar(v || ''); } catch (e) { console.log(`[SEAL] ${e.message}`); return ''; } };
+const sealedSaver = (name) => { const put = githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name });
+    return (json) => put(sealVar(json) || json); };
 const banList = new BanList({
-    load: () => process.env.BANLIST || '',
-    save: githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07' }),
+    load: () => openOr(process.env.BANLIST),
+    save: sealedSaver('BANLIST'),
     log: (t, m) => console.log(`[${t}] ${m}`),
 });
 console.log(`[BANLIST] ${banList.size} entr${banList.size === 1 ? 'y' : 'ies'} loaded from GitHub.`);
@@ -587,11 +595,23 @@ const invitedHere = new Map();     // nick(lower) -> {chan, by, at}
 const { InvitedList } = require('./invited');
 const roomguard = require('./roomguard');
 const invitedList = new InvitedList({
-    load: () => process.env.INVITED || '',
-    save: githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'INVITED' }),
+    load: () => openOr(process.env.INVITED),
+    save: sealedSaver('INVITED'),
     log: (t, m) => console.log(`[${t}] ${m}`),
 });
 console.log(`[INVITED] ${invitedList.size} invitation(s) remembered from earlier runs.`);
+// What the owner told her to remember or do (ownermemory.js), sealed like the lists above.
+const ownerMemory = new OwnerMemory({
+    load: () => process.env.OWNER_MEMORY || '',
+    save: sealedSaver('OWNER_MEMORY'),
+    isKnown: (w) => {
+        const k = String(w).toLowerCase();
+        for (const set of members.values()) for (const m of set) if (String(m).toLowerCase() === k) return true;
+        return !!require('./regulars').noteFor(k) || invitedList.has(k);
+    },
+    log: (t, m) => console.log(`[${t}] ${m}`),
+});
+console.log(`[MEMORY] ${ownerMemory.entries.length} thing(s) the owner told me, from earlier runs.`);
 // Recruit rooms that banned us, remembered across restarts (2026-11-30: every
 // new run knocked on all four banned rooms again — 24 refusals in 51 runs).
 const saveRecruitBans = githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'RECRUIT_BANNED' });
@@ -2600,6 +2620,8 @@ function deservesVoice(nick, chan) {
         if (isModVouched(nick)) return true;
         // A regular the room's own record knows (regulars.js notes) is known.
         if (require('./regulars').noteFor(nick)) return true;
+        // The owner said "always voice X" (ownermemory.js).
+        if (ownerMemory.linked('voice').has(String(nick).toLowerCase())) return true;
         if (isRegistered(nick)) return true;
         // Guest####, an under-18 nick, a datacenter/VPN address: no AUTOMATIC
         // voice, even if invited (roomguard.js, 2026-11-30). A mod can still voice.
@@ -3979,6 +4001,7 @@ function timeOfDayIST() {
 // proactive is unprompted, no speaker.
 function proactiveSystemPrompt() {
     return `You are ${currentNick}, a long-time regular in #batcave — a late-night IRC room. ${personaLine()}`
+        + (ownerMemory.promptLines([]) ? `${ownerMemory.promptLines([])}\n` : '')
         + `You are about to say ONE line UNPROMPTED. `
         + `It must sound natural, like a human regular who just thought of something — `
         + `not a presenter, not a game-show host, not a bot, not an assistant.\n`
@@ -5831,6 +5854,20 @@ function songRequest(msg, me = '') {
 // guest room and still ran an older copy - "Vikram: " on every reply, no
 // follow-ups, no hush, a dropped reply never retried). True when handled.
 function replyIfAddressed(tgt, nick, msg) {
+    // The owner telling her something to remember or do, by name ("Emma remember
+    // ruchi likes old songs", "Emma from now on always voice shazzu") — owner,
+    // 2026-12-04. Acknowledged privately; saved sealed (ownermemory.js).
+    if (isOwner(nick) && addressedToUs(msg)) {
+        const me = [currentNick, config.nick].filter(Boolean).map((n) => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        const told = ownerMemory.tell(String(msg).replace(new RegExp(`\\b(${me})\\b[,:]?`, 'ig'), ' ').trim());
+        if (told) {
+            notice(nick, told.reply);
+            ownerMemory.flush().then((r) => { if (!r.ok && !r.skipped) log('MEMORY', `not saved: ${r.why}`); });
+            return true;
+        }
+    }
+    // "never talk to X" / "ignore X" from the owner: she does not answer them.
+    if (!isOwner(nick) && ownerMemory.linked('ignore').has(String(nick).toLowerCase())) return true;
     // Told to stop, she stops: no reply, and no follow-ups for 30 minutes
     // unless they call her by name again.
     if ((addressedToUs(msg) || talkingWith(nick, tgt)) && TOLD_TO_STOP.test(msg)) {
@@ -6087,6 +6124,10 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             .filter((w) => w.toLowerCase() !== String(who).toLowerCase() && !isMe(w) && regs.noteFor(w)).slice(0, 2);
         for (const w of asked) messages.push({ role: 'system', content:
             `You also know ${w} from the room: ${regs.noteFor(w)}. If asked about them, say what you know casually in your own words, like a friend would.` });
+        // What the owner told her: his instructions always, his notes on these people.
+        const named = String(prompt).match(/[A-Za-z][A-Za-z0-9_\-^|]{2,}/g) || [];
+        const told = ownerMemory.promptLines([who, ...named]);
+        if (told) messages.push({ role: 'system', content: told });
     } catch (e) { /* memory must never block an answer */ }
     // Drop our OWN name if the line opens by addressing us ("DarkCloud: wlcm"),
     // so the model answers the SPEAKER, not itself. Live bug: Lucifer typed
@@ -6794,6 +6835,7 @@ function handleCommand(chan, nick, message) {
                 reply('\x02Room\x02: ,moderate · ,active · ,mod on|off (this room: ,mod on|off #room) · ,door · '
                     + ',letin · ,autovoice · ,history · ,fun · ,topic (today\'s topic) · ,announce · '
                     + ',mass kick|ban|voice|devoice');
+                reply('\x02Memory\x02 (owner): ,remember <something> · ,forget <word> · ,memory (in the trust room) — or just tell me by name: "remember ...", "from now on ..."');
                 reply('\x02Bot\x02: ,join|,part #room · ,rooms · ,access · '
                     + ',host on|off|status (welcomes, icebreakers, invites; an owner\'s on can only be undone by an owner) · '
                     + ',recruit on|off|now|all · ,hopup [now] · ,badword · ,strict · ,linkfilter · ,raidguard · '
@@ -7064,6 +7106,23 @@ function handleCommand(chan, nick, message) {
         // Joining is not just a JOIN line: the room must also be added to the
         // watched set, or the bot sits there moderating nothing (isOurChannel
         // gates every handler).
+        // What the owner told her (ownermemory.js). ,memory in the trust room
+        // shows it there; anywhere else it comes privately.
+        case 'remember':
+        case 'forget': {
+            if (!owner) { reply('Owner only.'); break; }
+            const told = ownerMemory.tell(`${cmd} ${args.join(' ')}`);
+            if (!told) { reply(`Usage: ,remember <something> · ,forget <word>`); break; }
+            notice(nick, told.reply);
+            ownerMemory.flush().then((r) => { if (!r.ok && !r.skipped) notice(nick, `Not saved across restarts: ${r.why}.`); });
+            break;
+        }
+        case 'memory': {
+            if (!owner && !admin) { reply('Access denied.'); break; }
+            const inTrust = TRUST_CHANNEL && chanKey(chan) === chanKey(TRUST_CHANNEL);
+            for (const line of ownerMemory.summary()) { if (inTrust) say(chan, line); else notice(nick, line); }
+            break;
+        }
         case 'join': {
             if (!admin || !target) { if (admin) reply( 'Usage: ,join #room'); break; }
             const room = target.startsWith('#') ? target : '#' + target;

@@ -208,6 +208,9 @@ jobs:
           BANLIST: ${{ vars.BANLIST }}
           # Invitations remembered across restarts (invited.js), saved by the bot.
           INVITED: ${{ vars.INVITED }}
+          # What the owner told her (ownermemory.js); sealed with MEMORY_KEY like INVITED/BANLIST.
+          OWNER_MEMORY: ${{ vars.OWNER_MEMORY }}
+          MEMORY_KEY: ${{ secrets.MEMORY_KEY }}
           # Recruit rooms that banned us (24h), so a restart does not knock again.
           RECRUIT_BANNED: ${{ vars.RECRUIT_BANNED }}
           # ,img (Cloudflare Workers AI, free daily allowance) and ,speak (Groq voice).
