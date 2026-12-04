@@ -23,5 +23,8 @@ const PASS = ['Haha, looks like someone’s trying to spice up the chat - what�
     'Cynthia86: to bot, or not to bot? I\'ll keep you guessing.', '...so who is staying up tonight?', '▶ Raabta — https://youtu.be/x'];
 for (const [t, why] of Object.entries(STOP)) c(`stops (${why}): ${t.slice(0, 50)}`, tb(t) === why);
 for (const t of PASS) c(`allows: ${t.slice(0, 55)}`, tb(t) === '');
+// 2026-12-01, a real line of hers: a slur is never said, swearing still is.
+c('her own slur is stopped', g.talkBlock('the scroll bar is bored of you cock sucking faggot.') === 'a slur');
+c('…ordinary swearing still passes', g.talkBlock('fuck off you clown') === '');
 console.log(f ? `\n${f} FAILED` : '\nALL PASS');
 process.exit(f ? 1 : 0);

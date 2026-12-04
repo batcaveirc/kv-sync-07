@@ -3470,7 +3470,14 @@ function watchForFeud(chan, nick, message) {
 }
 
 // --- Punishment / escalation ---
+/** She may act as a moderator here only where she actually holds ops. */
+function modPowerIn(chan) { return !!chan && opped.has(chanKey(chan)); }
+
 function warnUser(chan, nick, reason) {
+    // No ops here: no mod action and no sign of one (owner, 2026-12-04: "in other
+    // room it shouldnt give mod action commands unless it has moderator status ...
+    // it should just roast back or clap back"). Logged only.
+    if (!modPowerIn(chan)) { log('MOD', `no ops in ${chan} — not acting on ${nick} (${String(reason || '').slice(0, 60)})`); return false; }
     const tier = tierOf(chan, nick);
     const k = nick.toLowerCase();
 
@@ -3599,6 +3606,10 @@ function markActioned(chan, nick, action) {
 const quietUntil = new Map();      // "chan|nick" -> ts the -q is due
 let quietSweep = false;            // true while asking for the +q list at startup
 function quietUser(chan, nick, mins, reason) {
+    // No ops here: no mod action and no sign of one (owner, 2026-12-04: "in other
+    // room it shouldnt give mod action commands unless it has moderator status ...
+    // it should just roast back or clap back"). Logged only.
+    if (!modPowerIn(chan)) { log('MOD', `no ops in ${chan} — not acting on ${nick} (${String(reason || '').slice(0, 60)})`); return false; }
     if (!requireOps(chan, `quiet ${nick}`)) return;
     const uh = hostOf.get(nick.toLowerCase());
     const mask = uh ? `*!*@${uh.split('@')[1]}` : `${nick}!*@*`;
@@ -3646,6 +3657,10 @@ const ATTACK_DEVOICE_MIN = Math.max(1, Number(process.env.ATTACK_DEVOICE_MIN) ||
  * clapback line, so no roast here; the offender and the mods are told.
  */
 function devoiceFor(chan, nick, mins, reason) {
+    // No ops here: no mod action and no sign of one (owner, 2026-12-04: "in other
+    // room it shouldnt give mod action commands unless it has moderator status ...
+    // it should just roast back or clap back"). Logged only.
+    if (!modPowerIn(chan)) { log('MOD', `no ops in ${chan} — not acting on ${nick} (${String(reason || '').slice(0, 60)})`); return false; }
     if (!opped.has(chanKey(chan))) { log('MOD', `cannot de-voice ${nick} in ${chan}: no ops`); return; }
     const key = `${chanKey(chan)}|${nick.toLowerCase()}`;
     serving.set(key, Date.now() + mins * 60000);
@@ -4567,6 +4582,10 @@ function retortBefore(chan, nick, reason, fromAI = false) {
 }
 
 function kickUser(chan, nick, reason, fromAI = false) {
+    // No ops here: no mod action and no sign of one (owner, 2026-12-04: "in other
+    // room it shouldnt give mod action commands unless it has moderator status ...
+    // it should just roast back or clap back"). Logged only.
+    if (!modPowerIn(chan)) { log('MOD', `no ops in ${chan} — not acting on ${nick} (${String(reason || '').slice(0, 60)})`); return false; }
     if (actedRecently(chan, nick, 'kick')) return;
     markActioned(chan, nick, 'kick');
     if (!requireOps(chan, `kick ${nick}`)) return;
@@ -4736,6 +4755,10 @@ function rememberOffendingHost(nick, reason) {
 }
 
 function banUser(chan, nick, reason) {
+    // No ops here: no mod action and no sign of one (owner, 2026-12-04: "in other
+    // room it shouldnt give mod action commands unless it has moderator status ...
+    // it should just roast back or clap back"). Logged only.
+    if (!modPowerIn(chan)) { log('MOD', `no ops in ${chan} — not acting on ${nick} (${String(reason || '').slice(0, 60)})`); return false; }
     if (actedRecently(chan, nick, 'ban')) return;
     markActioned(chan, nick, 'ban');
     if (!requireOps(chan, `ban ${nick}`)) return;
@@ -6216,6 +6239,17 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
                 + 'react to what they just said instead.' }]);
             const fresh = shape(await ask());
             if (fresh.text && !isRepeat(fresh.text, ourLines)) out = fresh.text;
+        }
+        // She is American: English only, checked in code, not just asked for
+        // (2026-12-04, room record: "phir se manners ka scene chalu mat karna pls",
+        // "kiran jo u shayad thodi confused ho sakti ho"). One retry, then quiet.
+        if (out && require('./lang').isHindi(out)) {
+            log('INFO', `Reply to ${who} came out in Hinglish — asking once more, in English.`);
+            body.messages = messages.concat([{ role: 'system', content:
+                'You are American. Write your reply in plain casual ENGLISH only - no Hindi or Hinglish words at all.' }]);
+            const en = shape(await ask());
+            if (!en.text || require('./lang').isHindi(en.text)) { log('INFO', `Dropped a Hinglish reply to ${who}.`); return null; }
+            out = en.text;
         }
         // Never a made-up link (2026-12-01: a "placeholder" YouTube link).
         const cleaned = stripMadeUpLinks(out, said.map((e) => e && e.msg));

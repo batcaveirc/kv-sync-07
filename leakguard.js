@@ -94,12 +94,17 @@ function lineLeak(line, isOwnerNick = () => false) {
 const MINOR = /\b(school ?girls?|school ?boys?|school ki|schoolgirl|teen(ager|agers|s)?|under ?age(d)?|minors?|child(ren)?|kids?|little girls?|chhoti (ladki|bachi)|bach?ch?i|nabalig|lolita|loli|jail ?bait|1[0-7] ?(yo|y\/o|yrs?|years? old|saal)|class (5|6|7|8|9|10|11|12)(th)?)\b/i;
 const SEXUAL = /\b(sex\w*|nude\w*|naked|horny|kiss\w*|bed|fuck\w*|chod\w*|chud\w*|boobs?|tits?|ass|dick|cock|pussy|lund|cho+t|chut|rape\w*|seduc\w*|kinky|porn\w*|arous\w*|moan\w*|lingerie|strip\w*|hot(tie)?|naughty|bang\w*|thigh\w*|lust\w*)\b/i;
 const SELF_BOT = /\b(i'?m|i am|just|only|me,? (a|an|the)) ?(a |an |the )?(bot|chat ?bot|robot|ai|language model)\b|\bthe chat ?bot\b|\bas an ai\b/i;
+// A slur in HER line (2026-12-01: "the scroll bar is bored of you cock sucking
+// faggot" went out as Natalie38). Swearing is allowed in this room; a slur never
+// is — the network bans the client for it and the channel can go with it.
+const SLUR = /\b(fag+(ot|it|s)?|faggots?|retard(ed|s)?|nigg(a|er|ers|as|az)|tranny|trannies|chink|kike|spic|chamar|bhangi|katu(a|e|we)|katwe)\b/i;
 const TYPED_CMD = /^\s*(!!|\$\$?|,|\.)[a-z]{2,}\b/i;
 const FAKE_ACTION = /\btopic changed to\b|\bhas (kicked|banned|muted) \w+/i;
 function talkBlock(text, opts = {}) {
     const minorNick = typeof opts.minorNick === 'function' ? opts.minorNick : () => false;
     const t = plain(text);
     if (SEXUAL.test(t) && (MINOR.test(t) || t.split(/[^\w|^\-]+/).some((w) => w && minorNick(w)))) return 'sexual + minor';
+    if (SLUR.test(t)) return 'a slur';
     if (SELF_BOT.test(t)) return 'calls herself a bot';
     if (TYPED_CMD.test(t)) return 'a typed command';
     if (FAKE_ACTION.test(t)) return 'claims an action';

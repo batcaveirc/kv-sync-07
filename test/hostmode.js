@@ -72,8 +72,9 @@ function world(opts = {}) {
     w.talk('megha', 'x', 8 * MIN); w.talk('pinto', 'y', 7 * MIN);
     w.aiReply = 'what a lovely evening everyone!';
     await w.tick();
-    c('an AI line that does not name both falls back to a canned one',
-      w.said.length === 1 && /megha/.test(w.said[0]) && /pinto/.test(w.said[0]), JSON.stringify(w.said));
+    // CHANGED ON PURPOSE 2026-12-04: an opener names ONE person (no pairing strangers).
+    c('an AI line that names nobody falls back to a canned one naming one of them',
+      w.said.length === 1 && /megha|pinto/.test(w.said[0]) && !(/megha/.test(w.said[0]) && /pinto/.test(w.said[0])), JSON.stringify(w.said));
 
     console.log('\n— another of our bots just spoke —');
     w = world(); w.host.on('#batcave');
@@ -135,8 +136,8 @@ function world(opts = {}) {
     console.log('\n— starting the room —');
     w = world(); w.host.on('#batcave'); w.present = ['megha', 'pinto', 'DarkClaw'];
     await w.tick();
-    c('a silent room with people in it gets an opener naming two of them',
-      w.said.length === 1 && /megha/.test(w.said[0]) && /pinto/.test(w.said[0]), JSON.stringify(w.said));
+    c('a silent room with people in it gets an opener naming one of them',
+      w.said.length === 1 && /megha|pinto/.test(w.said[0]) && !(/megha/.test(w.said[0]) && /pinto/.test(w.said[0])), JSON.stringify(w.said));
     w = world(); w.host.on('#batcave'); w.present = ['megha'];
     await w.tick();
     c('but not with only one person to talk to', w.said.length === 0, JSON.stringify(w.said));

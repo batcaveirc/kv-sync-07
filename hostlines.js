@@ -24,7 +24,6 @@ const QUESTIONS = [
     'what were you obsessed with as a kid?',
     'what\'s something you\'re weirdly good at?',
     'mountains or beach, and why?',
-    'what\'s the one show everyone should watch?',
     'what\'s a place you\'ve been that surprised you?',
     'what are you looking forward to this month?',
     'street food or a fancy dinner?',
@@ -60,34 +59,25 @@ const OPEN = [
     'hey hey {n}', 'oh nice, {n} is here',
 ];
 
-// Introduces the newcomer {n} to someone already here {x}, then asks {q}.
-const INTRO = [
-    '{x} is around, {x} — {q}',
-    'you should meet {x}. {x}, {n} needs to hear this: {q}',
-    '{x} and {n}, quick one for you both — {q}',
-    '{x} is the one to talk to here. {x}: {q}',
-    'sit with {x} for a bit. {x}, {q}',
-    '{x}, be nice to {n} 😄 and tell them — {q}',
-    'we were just about to ask {x} something, so — {x}, {n}: {q}',
+// 2026-12-04, from the room's Discord record (2-4 Dec): welcomes that handed the
+// newcomer to someone else ("oranges45, welcome in, sit with Ritu-Sharma for a
+// bit. Ritu-Sharma, which song...") were the bots' commonest unprompted line,
+// and almost nobody answered them. A person says hi, and maybe asks one thing.
+const NEWBIE_Q = [
+    'where you joining from?', 'first time here?', 'how\'s your night going?', 'what brings you in?',
+    'you new here or just quiet?', 'how\'s it going?',
 ];
-
 const ALONE = [
-    'make yourself at home — {q}',
     'grab a seat. tell me, {q}',
     'it\'s a slow minute, so: {q}',
     'glad you came. {q}',
 ];
 
-// Two people present, silent room: {a} and {b}, then {q}.
-const PAIR = [
-    '{a}, {b} — settle this for the room: {q}',
-    'ok {a} and {b}, {q}',
-    '{a} you look like you\'d have a good answer, and {b} can disagree: {q}',
-    'random one for {a} and {b} — {q}',
-    'so {a}, {b}… {q}',
-    '{a}, {b}, the room is too quiet. {q}',
-    'question for {a} first, then {b}: {q}',
-    '{b} and {a}, go: {q}',
+// One person who has been around, asked one thing — never two strangers paired
+// by name ("random one for Nilah and rani79 — ...": 1 in 10 answered).
+const ONE = [
+    '{a} random q — {q}', 'ok {a}, {q}', '{a}: {q}', 'hey {a}, {q}', '{a} settle this — {q}',
+    'so {a}... {q}', '{a} quick one, {q}',
 ];
 
 const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length) % arr.length];
@@ -117,17 +107,20 @@ class Lines {
         return t;
     }
 
-    /** Greet newcomer(s) {n}, and hand them to {x} if anyone is here. */
-    welcome(n, x) {
-        const open = fill(pick(OPEN, this.rnd), { n });
-        const q = this.question();
-        const rest = x ? fill(this._template(INTRO), { n, x, q }) : fill(this._template(ALONE), { q });
-        return `${open}, ${rest}`;
+    /** Greet newcomer(s) {n}: a short hello, sometimes one light question. Nobody else named. */
+    welcome(n) {
+        // Never the same welcome twice running.
+        for (let i = 0; i < 6; i++) {
+            const open = fill(pick(OPEN, this.rnd), { n });
+            const line = this.rnd() < 0.45 ? `${open}, ${pick(NEWBIE_Q, this.rnd)}` : open;
+            if (line !== this.lastWelcome || i === 5) { this.lastWelcome = line; return line; }
+        }
+        return '';
     }
 
-    /** Get two people talking to each other. */
-    pair(a, b) {
-        return fill(this._template(PAIR), { a, b, q: this.question() });
+    /** One person, one question. (The second name is ignored: no pairing strangers.) */
+    pair(a) {
+        return fill(this._template(ONE), { a, q: this.question() });
     }
 
     /** Recently asked questions, so the AI can be told not to repeat them. */
@@ -140,4 +133,4 @@ class Lines {
     }
 }
 
-module.exports = { Lines, QUESTIONS, OPEN, INTRO, ALONE, PAIR };
+module.exports = { Lines, QUESTIONS, OPEN, ONE, NEWBIE_Q };

@@ -32,8 +32,9 @@ const DEF = Object.freeze({
     botQuiet: 5 * MIN,         // after any of ours spoke, say nothing for this long
     lullAfter: 3 * MIN,        // the room has been silent this long…
     lullWindow: 20 * MIN,      // …after ≥2 people talked within this window
-    iceGap: 10 * MIN,          // between icebreakers in one room
-    icePerHour: 4,
+    // 2026-12-04: 1 in 10 unprompted lines got an answer — fewer, and to one person.
+    iceGap: 25 * MIN,          // between icebreakers in one room
+    icePerHour: 2,
     greetWithin: 90 * 1000,    // a hello older than this is stale
     arrivalWithin: 3 * MIN,    // welcome people who joined this recently
     openerSilence: 5 * MIN,    // a room with people in it, silent this long, gets an opener
@@ -57,22 +58,23 @@ const DEF = Object.freeze({
 
 const GREETING = /^(hi+|hey+|hello+|helo|hlo|hii+|yo+|sup|namaste|salam|good (morning|evening|night|afternoon)|anyone( here| there| alive)?|koi (hai|h)|kya haal)\b[\s\S]{0,30}$/i;
 
+// One person, one question — never two strangers paired by name (2026-12-04:
+// 1 in 10 of those got an answer in the room's Discord record).
 const ICEBREAKERS = Object.freeze([
-    '{a}, {b} — settle something for the room: chai or coffee at 2am?',
-    'ok {a} and {b}, quick one: best film you watched this year?',
-    '{a}, {b} — which city would you move to tomorrow if money didn\'t matter?',
-    'genuine question for {a} and {b}: night owls or early birds?',
-    '{a} {b} — what song has been stuck in your head this week?',
-    'so {a}, {b}: if you could only eat one cuisine forever?',
-    '{a}, {b} — mountains or beach, and you have to defend it',
-    'random one for {a} and {b}: what\'s a small thing that made your day lately?',
-]);
+    '{a} settle something: chai or coffee at 2am?',
+    'ok {a}, what song has been stuck in your head this week?',
+    '{a} which city would you move to tomorrow if money didn\'t matter?',
+    'night owl or early bird, {a}?',
+    'so {a}, if you could only eat one cuisine forever?',
+    '{a} mountains or beach, defend it',
+    '{a} what\'s a small thing that made your day lately?',
+])
 
 const WELCOMES = Object.freeze([
-    'welcome in {n} 👋 grab a seat, tell us where you\'re from',
-    'hey {n}! glad you made it — how\'s everyone\'s night going?',
+    'welcome in {n} 👋',
+    'hey {n}! where you joining from?',
     '{n}, welcome! quick one to break the ice: chai or coffee?',
-    'ayy welcome {n} 🦇 what brings you here tonight?',
+    'ayy {n}',
 ]);
 
 const GREETINGS = Object.freeze([
@@ -415,10 +417,9 @@ class Host {
         const prompt = `${who} just walked into the room.`
             + (other ? ` ${other} is here too.` : ' Nobody else is talking right now.')
             + (talk ? ` Recent lines:\n${talk}\n\n` : '\n\n')
-            + `Write ONE warm, casual line the way a friendly regular would — not a host, not a bot. `
-            + `Greet ${who} by name`
-            + (other ? ` and get them talking with ${other} (name both): a fresh, personal question for the two `
-                + 'of them, or a hook from the recent chat.' : ', and ask them something fresh and personal.')
+            + `Write ONE short, casual hello the way a friendly regular would — not a host, not a bot. `
+            + `Greet ${who} by name, and only them — never introduce them to anyone else `
+            + '(2026-12-04: that was the commonest bot line and nobody answered it). Maybe one light question for them.'
             + ' Under 16 words. No explanation. Mostly lowercase, plain text. Never bring up TV shows, movies or Netflix - food, music, weather or a daily annoyance instead. Only mention things that are IN the recent lines — never '
             + 'invent what anyone said, posted or did.' + this._dontRepeat();
         s.busy = true;
@@ -464,14 +465,15 @@ class Host {
             + ``
             + `Say ONE short, casual line, like a friendly regular would, that gets ${a} and ${b} talking `
             + 'to EACH OTHER — a fresh, specific question or a playful observation (use something either '
-            + 'said if you can). Name both of them. Under 14 words. No greeting, no explanation. Mostly lowercase, plain text. Never bring up TV shows, movies or Netflix - food, music, weather or a daily annoyance instead. Only mention '
+            + 'said if you can). Name ONLY ONE of them, the one who spoke most recently. Under 12 words. No greeting, no explanation. Mostly lowercase, plain text. Never bring up TV shows, movies or Netflix - food, music, weather or a daily annoyance instead. Only mention '
             + 'things that are IN the recent lines — never invent what anyone said, posted or did.'
             + this._dontRepeat();
         s.busy = true;
         const started = this._now();
         Promise.resolve(this.d.ai(prompt))
             .then((line) => {
-                const ok = line && line.includes(a) && line.includes(b) && line.length <= 240
+                // One name is enough now (2026-12-04: no pairing strangers); it must name someone here.
+                const ok = line && (line.includes(a) || line.includes(b)) && line.length <= 240
                     && !this._namesAbsent(s.chan, line);
                 if (ok) this.lines.noteAi(line);
                 this._sayIfHere(s, [a, b], ok ? line : canned(), started);
