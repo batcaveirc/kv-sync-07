@@ -1,5 +1,8 @@
 // ,host: greets, breaks lulls, invites while people talk — and is SILENT
 // while the chat flows, while another of our bots just spoke, and when off.
+// This file tests the batch mode (6-12 min batches). The default since
+// 2026-12-04 is one invite every 5 s while the room is quiet: test/invitestep.js.
+process.env.HOST_INVITE_EVERY_SEC = '0';
 const { Host } = require('../host');
 
 let f = 0;

@@ -42,6 +42,10 @@ const DEF = Object.freeze({
     inviteGapMin: 6 * MIN,
     inviteGapMax: 12 * MIN,
     inviteBatch: 15,           // owner: "at least 15 ppl"; the send queue paces them
+    // Owner, 2026-12-04: "invite every 5 second till the room is talking then
+    // only talk or else continue inviting". One invite this often while the room
+    // is NOT talking, none while it is. 0 = the old batches every 6-12 minutes.
+    inviteEvery: Math.max(0, Number(process.env.HOST_INVITE_EVERY_SEC ?? 5)) * 1000,
     roomTarget: 25,            // stop inviting at this many humans present
     aiPerHour: 10,
     // Back seat: this many people with this many lines in the window means the
@@ -136,6 +140,11 @@ class Host {
 
     /** Why the next batch is or is not going out — said plainly, never silent. */
     _inviteWhy(s) {
+        if (this.o.inviteEvery) {
+            if (this._now() < (this.pausedUntil || 0)) return 'paused — the server asked us to slow down';
+            return this._flowing(s.chan) || this._backSeat(s.chan) ? 'paused while the room is talking'
+                : `one every ${Math.round(this.o.inviteEvery / 1000)}s while the room is quiet`;
+        }
         if (this._backSeat(s.chan)) return 'paused while the room is busy';
         if (!this.d.canInvite(s.chan)) return 'cannot see any recruit room (none set, or banned from all)';
         const humans = this.d.humansIn(s.chan);
@@ -294,7 +303,37 @@ class Host {
         }
     }
 
+    /** Call every second or so: one invite per inviteEvery while a hosted room is quiet. */
+    inviteStep() {
+        if (!this.o.inviteEvery) return;
+        const t = this._now();
+        if (t < (this.pausedUntil || 0)) return;
+        for (const s of this.rooms.values()) {
+            if (s.busy || t - (s.lastOne || 0) < this.o.inviteEvery) continue;
+            if (this._flowing(s.chan) || this._backSeat(s.chan)) {
+                if (!s.talkLogged) { s.talkLogged = true; this.d.log('HOST', `${s.chan}: the room is talking — inviting paused`); }
+                continue;
+            }
+            if (s.talkLogged) { s.talkLogged = false; this.d.log('HOST', `${s.chan}: the room went quiet — inviting again`); }
+            if (!this.d.canInvite(s.chan) || this.d.humansIn(s.chan) >= this.o.roomTarget) continue;
+            s.lastOne = t;
+            const sent = this.d.invite(1, s.chan) || [];
+            s.invited += sent.length;
+            if (!sent.length && t - (s.emptyLogged || 0) > 10 * MIN) {
+                s.emptyLogged = t;
+                this.d.log('HOST', `${s.chan}: nobody eligible to invite right now`);
+            }
+        }
+    }
+
+    /** The server asked us to slow down: stop inviting for a while. */
+    pauseInvites(ms, why) {
+        this.pausedUntil = this._now() + ms;
+        this.d.log('HOST', `invites paused for ${Math.round(ms / MIN)} min — ${why}`);
+    }
+
     _maybeInvite(s) {
+        if (this.o.inviteEvery) return;                 // inviteStep() does it, one at a time
         const t = this._now();
         if (t - s.lastInvite < s.inviteGap) return;
         if (!this.d.canInvite(s.chan) || this.d.humansIn(s.chan) >= this.o.roomTarget) return;

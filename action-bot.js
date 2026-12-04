@@ -1688,6 +1688,11 @@ setInterval(() => {
     else if (flip === 'off' && !host.lockedByOwner(moodRoom)) host.off(moodRoom);
     host.tick();
 }, 60000).unref?.();
+// One invite every few seconds while a hosted room is quiet (host.inviteStep).
+setInterval(() => {
+    if (!ready || !socket || !socket.writable) return;
+    try { host.inviteStep(); } catch (e) { log('HOST', `invite step: ${e.message}`); }
+}, 1000).unref?.();
 fun.enabled = onOff(process.env.FUN_ON || 'on');
 // Master moderation switch, independent of the game.
 let modEnabled = onOff(process.env.MOD_ENABLED || 'on');
@@ -8877,6 +8882,10 @@ function handleLine(line) {
         return;
     }
 
+    // The server telling us to slow down after INVITEs (263 RPL_TRYAGAIN): stop
+    // inviting for 10 minutes rather than be banned for it (owner asked for an
+    // invite every 5 seconds while the room is quiet, 2026-12-04).
+    if (command === '263' && /INVITE/i.test(params.join(' '))) host.pauseInvites(10 * 60000, 'the server asked us to slow down');
     if (['473', '474', '475'].includes(command) && params[1] && isOurChannel(params[1])) {
         const chan = params[1];
         const key = chanKey(chan);
