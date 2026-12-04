@@ -286,6 +286,16 @@ function isAiEnabled(chan) {
 }
 // The room's answer when somebody turns on one of ours (clapback.js).
 const clapback = new (require('./clapback').Clapback)();
+// Hostile remarks about the owner that carry no insult word (ownerguard.js).
+const ownerGuard = new (require('./ownerguard').OwnerGuard)({
+    names: [...config.owners, 'vikram', 'vampire'],
+    ask: async (prompt) => {
+        const d = await groqChat({ model: config.groqModel, temperature: 0.7, max_tokens: 160,
+            messages: [{ role: 'system', content: `You are ${currentNick}. ${PERSONA_LINE}` }, { role: 'user', content: prompt }] });
+        return d?.choices?.[0]?.message?.content || '';
+    },
+    log: (tag, m) => log(tag, m),
+});
 
 // --- State (in-memory; resets each restart — fine for an ephemeral host) ---
 let socket = null;
@@ -9783,7 +9793,10 @@ function handleLine(line) {
         // speaking there is a banning offence on this network, not a defence.
         // Severity decides the consequence, so "shut up" is answered and a
         // threat is answered and removed; see clapback.js.
-        if (isSpeakerHere) {
+        // In EVERY room where moderation OR the AI is on, not just home rooms
+        // (owner, 2026-12-04: "protect owner vikram and vampire ... in every room
+        // once ai mod is set to on" — "it can also be set with ,ai on or .ai on").
+        if (isSpeakerHere || !moderationOff(tgt) || isAiEnabled(tgt)) {
             try {
                 const hit = clapback.check(msg, nick, {
                     isProtected: (n) => isOwner(n) || isAdmin(n) || isTrusted(n) || isOneOfOurs(n)
@@ -9810,6 +9823,14 @@ function handleLine(line) {
                     // Handled. The word filter below would otherwise punish the
                     // same line again — a 1m de-voice that cut the 30m one short.
                     if (victimIsMod || isTrusted(hit.who)) return;
+                }
+                // No insult word, but a hostile remark about the owner: answer it
+                // (ownerguard.js). Never for a line from someone protected.
+                if (!hit && ownerGuard.mentions(msg) && !(isOwner(nick) || isAdmin(nick) || isTrusted(nick)
+                        || isOneOfOurs(nick) || isChannelMod(tgt, nick))) {
+                    ownerGuard.answer(nick, msg, { nsfw: nsfwRooms.has(chanKey(tgt)) }).then((line) => {
+                        if (line) setTimeout(() => chatSay(tgt, line), typingDelay(line, Math.random, Number(process.env.TYPING_MAX_MS ?? 14000)));
+                    }).catch(() => {});
                 }
             } catch (e) { log('MOD', `clapback: ${e.message}`); }
         }
