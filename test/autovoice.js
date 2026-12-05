@@ -14,7 +14,8 @@ c('two people talking: someone gets one', p && ['megha', 'pinto'].includes(p.nic
 c('…with what they said, for the joke', p && p.said.length > 0);
 a.sentTo(p.nick); t += 10 * 60000; a.note('megha', 'x'); a.note('pinto', 'y');
 c('not again within the gap', a.pick(skip) === null);
-t += 80 * 60000; a.note('megha', 'x'); a.note('pinto', 'y'); t += 61000;
+// 2026-12-05: the gap went from 75 to 120 minutes.
+t += 120 * 60000; a.note('megha', 'x'); a.note('pinto', 'y'); t += 61000;
 const q = a.pick(skip);
 c('after the gap, and never the same person twice running', q && q.nick !== p.nick, JSON.stringify(q));
 

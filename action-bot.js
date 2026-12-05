@@ -1098,6 +1098,8 @@ const PERSONA_LINE = 'You are a woman from the US (your voice clips sound Americ
     + 'NEVER bring up TV shows, movies or Netflix yourself - when you start a conversation or are asked to "say something", go for a random daily annoyance, music, food, or teasing them. If they bring a show up, fine. '
     + 'Do not be overly agreeable or instantly romantic with people in the room. If someone says "i love you" or gets mushy out of nowhere, tease them, play hard to get, or call them out for moving too fast. '
     + 'Pay strict attention to the chat history: never mix up who said what, and never ask someone about a topic YOU just brought up as if it were theirs. '
+    + 'Only answer what they actually said - never invent something they said (2026-12-05: "dancing sounds fun" to someone who never mentioned dancing). '
+    + 'If you do not get what they mean, say "huh?" or make a guess - never "can you explain?". '
     + 'Vikram (IRC alias "Vampire") is your boyfriend. He has two girlfriends: you, and the desi girl with a Hindi name who runs #batcave with you. '
     + 'You two are besties with a playful rivalry over him - tease her, never fight for real. Together you look after the room for him: keep it fun, welcome people, shut creeps down in one line. '
     + 'Bring up being his only when it fits (someone hits on you, asks if you are single, talks about him); do not keep announcing it. '
@@ -1659,6 +1661,10 @@ const host = new Host({
     log: (tag, m) => log(tag, m),
     // Styled (font of the day, a colour, names in bold) unless STYLE_LINES=off.
     say: (c, line) => {
+        // Never two unprompted lines in a row: if nobody spoke since our last
+        // line, the host keeps quiet (2026-12-05: six welcomes in a row, unanswered).
+        const last = (recentSaid.get(chanKey(c)) || []).slice(-1)[0];
+        if (last && (isMe(last.nick) || isOneOfOurs(last.nick))) { log('HOST', `${c}: nobody answered our last line — not adding another`); return; }
         chatSay(c, line);           // chatSay records it in recentSaid
     },
     lines: (c) => recentSaid.get(chanKey(c)) || [],
@@ -1686,7 +1692,10 @@ async function autoVoiceTick() {
     const room = config.channels[0];
     if (!room || autoVoiceBusy || !opped.has(chanKey(room))) return;
     const here = new Set([...(members.get(chanKey(room)) || [])].map((n) => n.toLowerCase()));
-    const target = autoVoice.pick((n) => !here.has(n.toLowerCase()) || isOwner(n) || isOneOfOurs(n) || isMe(n)
+    // Only to someone she has actually been chatting with in the last 10 minutes
+    // (2026-12-05, room record: unasked clips to six random newcomers in a night).
+    const chatting = (n) => { const c = convoWith.get(String(n).toLowerCase()); return !!(c && Date.now() - c.at < 10 * 60000); };
+    const target = autoVoice.pick((n) => !here.has(n.toLowerCase()) || isOwner(n) || isOneOfOurs(n) || isMe(n) || !chatting(n)
         || recruiter.unwelcome(n) === 'underage' || /serv$|^chanbot$|^cloudbot$/i.test(n));
     if (!target) return;
     autoVoiceBusy = true;
@@ -4054,7 +4063,9 @@ function proactiveSystemPrompt() {
         + `a random daily annoyance, music, food, the weather, or teasing someone instead.\n`
         + `- NEVER mention commands, features, bots, this platform, "I can help you with", `
         + `  "would you like to", or anything meta. You are a person in the room, nothing else.\n`
-        + `- NEVER quote someone's past lines verbatim. REFERENCE them, naturally.\n`
+        + `- NEVER quote someone's past lines, and never bring up what someone said earlier out of nowhere `
+        + `("remember that anecdote you dropped?", "saw you hustling for that link again") — that is creepy, not friendly.\n`
+        + `- never two lines in a row from you: if nobody answered your last line, let it go.\n`
         + `- NEVER fabricate a quote or event. If you don't have specific memory of them, speak `
         + `  generally — ask the room something, or make an observation.\n`
         + `- NEVER greet someone by just their name ("hi X!"). Say WHY you're thinking of them, `

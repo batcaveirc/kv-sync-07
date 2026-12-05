@@ -28,8 +28,8 @@ class AutoVoice {
     constructor(o = {}) {
         this.now = o.now || Date.now;
         this.rnd = o.rnd || Math.random;
-        this.gap = (Number(process.env.AUTOVOICE_GAP_MIN) || 75) * MIN;
-        this.perDay = Number(process.env.AUTOVOICE_PER_DAY) || 6;
+        this.gap = (Number(process.env.AUTOVOICE_GAP_MIN) || 120) * MIN;   // 2026-12-05: was 75
+        this.perDay = Number(process.env.AUTOVOICE_PER_DAY) || 4;          // 2026-12-05: was 6
         this.enabled = !/^(off|0|no|false)$/i.test(process.env.AUTOVOICE || 'on');
         this.lines = [];          // [{t, nick, msg, ours}]
         this.sent = [];           // timestamps

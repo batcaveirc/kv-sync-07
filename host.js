@@ -38,7 +38,7 @@ const DEF = Object.freeze({
     greetWithin: 90 * 1000,    // a hello older than this is stale
     arrivalWithin: 3 * MIN,    // welcome people who joined this recently
     openerSilence: 5 * MIN,    // a room with people in it, silent this long, gets an opener
-    greetGap: 3 * MIN,
+    greetGap: 6 * MIN,         // 2026-12-05: was 3 — greeting bursts read as a bot
     activeWindow: 15 * MIN,    // recruiting only while people are talking
     inviteGapMin: 6 * MIN,
     inviteGapMax: 12 * MIN,
@@ -245,9 +245,14 @@ class Host {
             && !this._minor(a.nick)
             && (!this.d.present || here.has(a.nick.toLowerCase()))
             && !(this.punished.get(a.nick.toLowerCase()) > t - 30 * MIN));
-        if (s.arrivals.length && t - s.lastGreet >= this.o.greetGap) {
-            const names = [...new Set(s.arrivals.map((a) => a.nick))].slice(0, 3);
-            s.arrivals = [];
+        // Greet only newcomers who SAY something after arriving, one at a time —
+        // people answer the ones who talk, they do not hail every joiner (2026-12-05:
+        // with invites every 5 s, the host greeted nearly everyone who arrived).
+        const spokeUp = s.arrivals.filter((a) => this._humanLines(chan, t - a.at + 1000)
+            .some((e) => e.nick.toLowerCase() === a.nick.toLowerCase() && e.at >= a.at));
+        if (spokeUp.length && t - s.lastGreet >= this.o.greetGap) {
+            const names = [spokeUp[spokeUp.length - 1].nick];
+            s.arrivals = s.arrivals.filter((a) => !spokeUp.includes(a));
             s.lastGreet = t;
             s.greeted += names.length;
             const who = names.length === 1 ? names[0]
@@ -259,7 +264,8 @@ class Host {
             const pool = [...spoke, ...(this.d.present ? this.d.present(chan) : [])]
                 .filter((n) => !newSet.has(n.toLowerCase()) && !this.d.isOurs(n) && !this._minor(n)
                     && !(this.punished.get(n.toLowerCase()) > t - 30 * MIN));
-            this._welcome(s, who, pool[0] || '', this._humanLines(chan, this.o.lullWindow));
+            // Nobody else is named any more (2026-12-04), so nobody else has to be here.
+            this._welcome(s, who, '', this._humanLines(chan, this.o.lullWindow));
             return;
         }
 

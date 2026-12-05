@@ -143,9 +143,16 @@ function world(opts = {}) {
     c('but not with only one person to talk to', w.said.length === 0, JSON.stringify(w.said));
     w = world(); w.host.on('#batcave'); w.present = ['riya', 'sana', 'neha'];
     w.host.onJoin('#batcave', 'riya'); w.host.onJoin('#batcave', 'sana'); w.host.onJoin('#batcave', 'Luna1');
+    // CHANGED ON PURPOSE 2026-12-05: only a newcomer who SAYS something is greeted,
+    // one at a time (greeting every joiner, with invites every 5 s, was a flood).
     await w.tick();
-    c('new arrivals are welcomed together, by name, never our own bots',
-      w.said.length === 1 && /riya and sana/.test(w.said[0]) && !/Luna1/.test(w.said[0]), JSON.stringify(w.said));
+    c('a newcomer who has not said anything is not greeted', !w.said.some((l) => /riya|sana/.test(l)), JSON.stringify(w.said));
+    w = world(); w.host.on('#batcave'); w.present = ['riya', 'sana', 'neha'];
+    w.host.onJoin('#batcave', 'riya'); w.host.onJoin('#batcave', 'sana'); w.host.onJoin('#batcave', 'Luna1');
+    w.talk('sana', 'hi', 0); w.talk('riya', 'hello', 0);
+    await w.tick();
+    c('a newcomer who speaks is welcomed by name, one at a time, never our own bots',
+      w.said.length === 1 && /riya|sana/.test(w.said[0]) && !(/riya/.test(w.said[0]) && /sana/.test(w.said[0])) && !/Luna1/.test(w.said[0]), JSON.stringify(w.said));
     w.host.onJoin('#batcave', 'neha'); w.t += 30000; await w.tick();
     c('and the next welcome waits a couple of minutes', w.said.length === 1, JSON.stringify(w.said));
 
@@ -153,6 +160,7 @@ function world(opts = {}) {
     console.log('\n— never welcome someone who left or was just punished —');
     w = world(); w.host.on('#batcave'); w.present = ['riya', 'megha'];
     w.host.onJoin('#batcave', 'delhinaughtyfem'); w.host.onJoin('#batcave', 'riya');
+    w.talk('riya', 'hi', 0); w.talk('delhinaughtyfem', 'hi', 0);
     await w.tick();
     c('somebody who already left is not welcomed', w.said.length === 1 && !/delhinaughtyfem/.test(w.said[0]) && /riya/.test(w.said[0]), JSON.stringify(w.said));
     w = world(); w.host.on('#batcave'); w.present = ['troll', 'megha'];
