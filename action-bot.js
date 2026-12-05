@@ -246,7 +246,18 @@ const isOurChannel = (c) => channelSet.has(chanKey(c)) || game.isGameChannel(c);
 // the "allow speech in guest room when ,AI on" gate consult.
 const aiDisabledHome = new Set();
 const aiEnabledGuest = new Set();
-const nsfwRooms = new Set();
+// Every room is adult unless switched off there (owner, 2026-12-05: "make sure
+// the bots are nsfw capable automatically on whichever room they join in").
+// ,nsfw off for one room still works (remembered in `off`). NSFW_ALL=off goes
+// back to per-room switching (the word-filter tests use it).
+const NSFW_ALL = !/^(0|off|no|false)$/i.test(process.env.NSFW_ALL || 'on')
+    && !/^(0|off|no|false)$/i.test(process.env.NSFW_MAIN_ROOM || 'on');
+const nsfwRooms = new (class extends Set {
+    constructor() { super(); this.off = new Set(); }
+    has(k) { return NSFW_ALL ? !this.off.has(k) : super.has(k); }
+    add(k) { this.off.delete(k); return super.add(k); }
+    delete(k) { this.off.add(k); return super.delete(k); }
+})();
 // Per-room moderation (owner, 2026-11-29: ",mod on #roomname"). A home room
 // is moderated unless switched off; any other room only once switched on.
 const modRoomOff = new Set();
@@ -612,6 +623,20 @@ const ownerMemory = new OwnerMemory({
     log: (t, m) => console.log(`[${t}] ${m}`),
 });
 console.log(`[MEMORY] ${ownerMemory.entries.length} thing(s) the owner told me, from earlier runs.`);
+// Small things people say about themselves (autofacts.js), sealed to PEOPLE_FACTS.
+const peopleFacts = new (require('./autofacts').Facts)(openOr(process.env.PEOPLE_FACTS));
+const savePeopleFacts = sealedSaver('PEOPLE_FACTS');
+let factsSavedAt = 0;
+function hearFacts(chan, nick, msg) {
+    try {
+        const people = [...(members.get(chanKey(chan)) || [])];
+        if (!peopleFacts.hear(nick, msg, people).length || Date.now() - factsSavedAt < 5 * 60000) return;
+        factsSavedAt = Date.now();
+        if (!process.env.MEMORY_KEY) return;                       // never saved in plain text
+        savePeopleFacts(peopleFacts.dumps()).catch((e) => log('FACTS', `not saved: ${e.message}`));
+    } catch (e) { log('FACTS', e.message); }
+}
+console.log(`[FACTS] remembering small things about ${peopleFacts.people.size} people from earlier runs.`);
 // Recruit rooms that banned us, remembered across restarts (2026-11-30: every
 // new run knocked on all four banned rooms again — 24 refusals in 51 runs).
 const saveRecruitBans = githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'RECRUIT_BANNED' });
@@ -5876,6 +5901,23 @@ function songRequest(msg, me = '') {
 // in. ONE path for home and guest rooms (2026-11-30: the KissChat room is a
 // guest room and still ran an older copy - "Vikram: " on every reply, no
 // follow-ups, no hush, a dropped reply never retried). True when handled.
+/** One witty diss aimed at this exact line, or '' — never a slur (talkBlock drops those) or a threat. */
+async function tailoredDiss(chan, nick, msg, hit) {
+    if (!isAiEnabled(chan) || !aiRateOk()) return '';
+    const nsfw = nsfwRooms.has(chanKey(chan));
+    const ask = groqChat({ model: config.groqModel, temperature: 0.9, max_tokens: 120, messages: [
+        { role: 'system', content: `You are ${currentNick}. ${PERSONA_LINE}` },
+        { role: 'user', content: `${nick} just said this in the room, attacking ${hit.who}: "${String(msg).slice(0, 300)}"\n`
+            + `Clap back at ${nick} with ONE sharp, witty diss that answers what they actually said - roast them, `
+            + `defend ${hit.who}. Under 18 words, plain text, start with their name. `
+            + `${nsfw ? 'Swearing is fine here.' : 'No swearing.'} Never a slur, never a threat, nothing about their family.` },
+    ] }).then((d) => String(d?.choices?.[0]?.message?.content || '').replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, ''));
+    try {
+        const line = await Promise.race([ask, new Promise((r) => setTimeout(() => r(''), 6000))]);
+        return line && line.length <= 200 && !require('./lang').isHindi(line) ? line : '';
+    } catch (e) { return ''; }
+}
+
 function replyIfAddressed(tgt, nick, msg) {
     // The owner telling her something to remember or do, by name ("Emma remember
     // ruchi likes old songs", "Emma from now on always voice shazzu") — owner,
@@ -6151,6 +6193,8 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
         const named = String(prompt).match(/[A-Za-z][A-Za-z0-9_\-^|]{2,}/g) || [];
         const told = ownerMemory.promptLines([who, ...named]);
         if (told) messages.push({ role: 'system', content: told });
+        const facts = peopleFacts.promptLine([who, ...named]);
+        if (facts) messages.push({ role: 'system', content: facts });
     } catch (e) { /* memory must never block an answer */ }
     // Drop our OWN name if the line opens by addressing us ("DarkCloud: wlcm"),
     // so the model answers the SPEAKER, not itself. Live bug: Lucifer typed
@@ -9858,6 +9902,7 @@ function handleLine(line) {
         // current timestamp, shazam would remove somebody for a line they
         // typed on Saturday.
         rememberSaid2(tgt, nick, msg);
+        if (homeChannels.has(chanKey(tgt)) && !isOneOfOurs(nick) && !isMe(nick) && !isCommand(msg)) hearFacts(tgt, nick, msg);
         if (chanKey(tgt) === chanKey(config.channels[0] || '')) {
             autoVoice.note(nick, msg, isOneOfOurs(nick) || isMe(nick));
         }
@@ -9898,7 +9943,10 @@ function handleLine(line) {
                     severe: severeWords,
                 });
                 if (hit) {
-                    chatSay(tgt, hit.line);
+                    // A diss that answers what was actually said (owner, 2026-12-05:
+                    // "they can clapback with disses too depending on what was said");
+                    // the canned line if the AI is slow, off or fails.
+                    tailoredDiss(tgt, nick, msg, hit).then((line) => chatSay(tgt, line || hit.line));
                     // Owner, 2026-11-29: tighter only when a MOD is attacked; a
                     // whitelisted/trusted regular gets the attacker de-voiced 30m
                     // and ops (timed) to deal with it; anyone else goes through
