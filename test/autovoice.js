@@ -17,7 +17,17 @@ c('not again within the gap', a.pick(skip) === null);
 // 2026-12-05: the gap went from 75 to 120 minutes.
 t += 120 * 60000; a.note('megha', 'x'); a.note('pinto', 'y'); t += 61000;
 const q = a.pick(skip);
-c('after the gap, and never the same person twice running', q && q.nick !== p.nick, JSON.stringify(q));
+// 2026-12-22: one unasked clip a day, not four — an unasked clip mid-chat was the
+// tell people pointed at. A second one the same day is refused...
+c('one unasked clip a day: no second one after the gap', q === null, JSON.stringify(q));
+// ...and with the daily cap raised, the old rule still holds.
+process.env.AUTOVOICE_PER_DAY = '2';
+let a2 = mk(); a2.note('megha', 'hi'); a2.note('pinto', 'yo megha'); t += 70000;
+const p2 = a2.pick(skip); a2.sentTo(p2.nick);
+t += 121 * 60000; a2.note('megha', 'x'); a2.note('pinto', 'y'); t += 61000;
+const q2 = a2.pick(skip);
+c('after the gap, and never the same person twice running', q2 && q2.nick !== p2.nick, JSON.stringify(q2));
+delete process.env.AUTOVOICE_PER_DAY;
 
 a = mk(); a.note('Vikram', 'hi'); a.note('female14', 'hey'); a.note('megha', 'sup'); t += 61000;
 c('never the owner or a minor-looking nick', (a.pick(skip) || {}).nick === 'megha');

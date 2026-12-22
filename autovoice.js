@@ -29,7 +29,9 @@ class AutoVoice {
         this.now = o.now || Date.now;
         this.rnd = o.rnd || Math.random;
         this.gap = (Number(process.env.AUTOVOICE_GAP_MIN) || 120) * MIN;   // 2026-12-05: was 75
-        this.perDay = Number(process.env.AUTOVOICE_PER_DAY) || 4;          // 2026-12-05: was 6
+        // 2026-12-22: 4 → 1. An unasked clip mid-chat was the tell people pointed at
+        // ("🔊 Raze <clip>" seconds after Raze asked "Sophie85 is bot?").
+        this.perDay = Number(process.env.AUTOVOICE_PER_DAY) || 1;          // 2026-12-05: was 6
         this.enabled = !/^(off|0|no|false)$/i.test(process.env.AUTOVOICE || 'on');
         this.lines = [];          // [{t, nick, msg, ours}]
         this.sent = [];           // timestamps

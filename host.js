@@ -243,6 +243,9 @@ class Host {
         const here = new Set((this.d.present ? this.d.present(chan) : []).map((n) => n.toLowerCase()));
         s.arrivals = (s.arrivals || []).filter((a) => t - a.at <= this.o.arrivalWithin
             && !this._minor(a.nick)
+            // A regular coming back is not a newcomer: "hey hey Ruchi, you new here
+            // or just quiet?" — Ruchi: "I am older than you here" (2026-12-20).
+            && !(this.d.isRegular && this.d.isRegular(a.nick))
             && (!this.d.present || here.has(a.nick.toLowerCase()))
             && !(this.punished.get(a.nick.toLowerCase()) > t - 30 * MIN));
         // Greet only newcomers who SAY something after arriving, one at a time —

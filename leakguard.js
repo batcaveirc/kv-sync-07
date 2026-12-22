@@ -105,10 +105,15 @@ function talkBlock(text, opts = {}) {
     const t = plain(text);
     if (SEXUAL.test(t) && (MINOR.test(t) || t.split(/[^\w|^\-]+/).some((w) => w && minorNick(w)))) return 'sexual + minor';
     if (SLUR.test(t)) return 'a slur';
-    if (SELF_BOT.test(t)) return 'calls herself a bot';
+    // Unprompted, never. But when somebody has just asked her straight out
+    // ("are you a bot?"), she does not claim to be human (2026-12-22) — so the
+    // answer that owns it is allowed through.
+    if (SELF_BOT.test(t) && !opts.askedBot) return 'calls herself a bot';
     if (TYPED_CMD.test(t)) return 'a typed command';
     if (FAKE_ACTION.test(t)) return 'claims an action';
     return '';
 }
 
-module.exports = { providerNotice, leakReason, lineLeak, plain, talkBlock };
+// "are you a bot", "Sophie85 is bot?", "kya tum bot ho", "bot hai kya".
+const ASKS_BOT = /\b(are|r|is|ur|you|u)\s+(you|u|she|ya|an?|real|human|\w+\d*)?\s*(a\s+|an\s+)?(bot|ai|robot|chat ?bot)\b\s*\??|\b(bot|ai|robot)\s*(ho|hai|hain|h|he)\b|\b(tum|tu|aap|ye|yeh)\s+(bot|ai|robot)\b|\bare\s+you\s+(real|human)\b/i;
+module.exports = { providerNotice, leakReason, lineLeak, plain, talkBlock, ASKS_BOT };

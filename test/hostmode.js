@@ -157,6 +157,13 @@ function world(opts = {}) {
     c('and the next welcome waits a couple of minutes', w.said.length === 1, JSON.stringify(w.said));
 
 
+    console.log('\n— a regular coming back is not a newcomer —');
+    // 2026-12-20: "hey hey Ruchi, you new here or just quiet?" — "I am older than you here".
+    w = world(); w.host.d.isRegular = (n) => /^ruchi$/i.test(n); w.host.on('#batcave'); w.present = ['Ruchi', 'riya'];
+    w.host.onJoin('#batcave', 'Ruchi'); w.talk('Ruchi', 'finally home, long day', 0);
+    await w.tick();
+    c('a returning regular is not welcomed like a newcomer', !w.said.some((l) => /ruchi/i.test(l)), JSON.stringify(w.said));
+
     console.log('\n— never welcome someone who left or was just punished —');
     w = world(); w.host.on('#batcave'); w.present = ['riya', 'megha'];
     w.host.onJoin('#batcave', 'delhinaughtyfem'); w.host.onJoin('#batcave', 'riya');

@@ -83,8 +83,10 @@ if (banList.droppedRanges.length) console.log(`[BANLIST] dropped ${banList.dropp
 // Per-person AI allowance; the owner is exempt. One person asking question
 // after question can empty the shared daily budget that moderation also uses.
 const aiQuota = new AiQuota({
-    per10m: Math.max(1, parseInt(process.env.AI_USER_PER_10M || '5', 10)),
-    perDay: Math.max(1, parseInt(process.env.AI_USER_PER_DAY || '25', 10)),
+    // 2026-12-22: raised — a 5½-hour run made about 17 AI calls, nowhere near the
+    // free limits, and the owner wants them talking with people more.
+    per10m: Math.max(1, parseInt(process.env.AI_USER_PER_10M || '8', 10)),
+    perDay: Math.max(1, parseInt(process.env.AI_USER_PER_DAY || '60', 10)),
 });
 const { solicits } = require('./solicit');
 const { severeAbuse } = require('./abuse');
@@ -611,6 +613,17 @@ const invitedList = new InvitedList({
     log: (t, m) => console.log(`[${t}] ${m}`),
 });
 console.log(`[INVITED] ${invitedList.size} invitation(s) remembered from earlier runs.`);
+// The comment above promised this but nothing did it: a list saved before sealing
+// existed stays plain (INVITED was still plain on 2026-12-22, printed in every
+// public run log) until it happens to change. Re-save any plain one sealed, now.
+for (const name of ['INVITED', 'BANLIST', 'OWNER_MEMORY', 'PEOPLE_FACTS']) {
+    const raw = process.env[name] || '';
+    if (!raw || raw.startsWith('enc:')) continue;
+    if (!process.env.MEMORY_KEY) { console.log(`[SEAL] ${name} is stored in plain text and MEMORY_KEY is missing — cannot seal it.`); continue; }
+    Promise.resolve(sealedSaver(name)(raw)).then(
+        () => console.log(`[SEAL] ${name} was stored in plain text; re-saved sealed.`),
+        (e) => console.log(`[SEAL] ${name} re-save failed: ${e && e.message}`));
+}
 // What the owner told her to remember or do (ownermemory.js), sealed like the lists above.
 const ownerMemory = new OwnerMemory({
     load: () => process.env.OWNER_MEMORY || '',
@@ -1678,6 +1691,8 @@ const host = new Host({
     ai: (prompt) => generateProactiveLine(prompt),
     aiOk: () => aiRateOk(),
     isMinor: (n) => recruiter.unwelcome(n) === 'underage',
+    isRegular: (n) => { const k = String(n).toLowerCase();
+        return !!require('./regulars').noteFor(k) || trust.has(k) || peopleFacts.people.has(k) || isOwner(n); },
     isMe: (n) => isMe(n),
 }, {
     roomTarget: Number(process.env.HOST_ROOM_TARGET) || 25,
@@ -1691,6 +1706,8 @@ let autoVoiceBusy = false;
 async function autoVoiceTick() {
     const room = config.channels[0];
     if (!room || autoVoiceBusy || !opped.has(chanKey(room))) return;
+    // Never just after somebody asked whether one of us is a bot.
+    if (Date.now() - (askedBotAt.get(chanKey(room)) || 0) < 30 * 60000) return;
     const here = new Set([...(members.get(chanKey(room)) || [])].map((n) => n.toLowerCase()));
     // Only to someone she has actually been chatting with in the last 10 minutes
     // (2026-12-05, room record: unasked clips to six random newcomers in a night).
@@ -2257,6 +2274,8 @@ function slashToAction(msg) {
     return `/me ${word.toLowerCase()}${rest ? ' ' + rest : ''}`;
 }
 
+// When somebody in a room last asked one of us straight out whether she is a bot.
+const askedBotAt = new Map();
 function chatSay(chan, msg) {
     // FIRST, before anything copies the line (2026-12-01: this ran after
     // `out = msg`, so the cleaned line was never the one sent — "/hugs you
@@ -2265,13 +2284,28 @@ function chatSay(chan, msg) {
     let out = msg;
     // What she says herself (leakguard.talkBlock): lenient — adult talk passes;
     // only sexual+minor, "I'm a bot", typed commands and invented actions stop.
-    const blocked = leakGuard.talkBlock(msg, { minorNick: (w) => roomguard.under18(w) === 'strong' });
+    const askedAt = askedBotAt.get(chanKey(chan)) || 0;
+    const blocked = leakGuard.talkBlock(msg, { minorNick: (w) => roomguard.under18(w) === 'strong',
+        askedBot: Date.now() - askedAt < 3 * 60000 });
     if (blocked) {
         if (Date.now() - (talkLogged.get(blocked) || 0) > 60000) {
             talkLogged.set(blocked, Date.now());
             log('TALK', `dropped her own line (${blocked}): ${String(msg).slice(0, 90)}`);
         }
         return;
+    }
+    // She asked ONE person something ("wolfman97 random q — who's the funniest
+    // person you know?"): their next line is the answer, name or not. Without
+    // this "gota be my roomie" and "Bitter gourd" were ignored and she moved on
+    // to somebody else (Discord record, 2026-12-20) — the thing a person never does.
+    if (/\?/.test(String(msg)) && homeChannels.has(chanKey(chan))) {
+        const low = String(msg).toLowerCase();
+        const named = [...(members.get(chanKey(chan)) || [])].filter((n) => {
+            const k = String(n).toLowerCase();
+            return k.length >= 3 && !isMe(n) && !isOneOfOurs(n) && !SERVICE_NICK.test(k)
+                && new RegExp(`(^|[^a-z0-9_])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9_]|$)`).test(low);
+        });
+        if (named.length === 1) convoWith.set(String(named[0]).toLowerCase(), { chan: chanKey(chan), at: Date.now() });
     }
     // "/me steals your fries" — an IRC action, like people do (owner, 2026-12-01).
     // ANYWHERE in the line, not just at the start (2026-12-01: "roya koji /me
@@ -4159,6 +4193,8 @@ function maybeProactiveJoinCallback(nick, chan) {
  * Returns null when nobody qualifies. An empty answer must not become a
  * generic line said at that person's expense.
  */
+// IRC service bots: never someone to talk to.
+const SERVICE_NICK = /serv$|^chanbot$|^cloudbot$|^britty$|^trivia(mix)?$/i;
 function quietestHere(chan, now = Date.now()) {
     const ch = chanKey(chan);
     const spokeAt = new Map();
@@ -4167,16 +4203,26 @@ function quietestHere(chan, now = Date.now()) {
         if (!n) continue;
         if (!spokeAt.has(n) || e.at > spokeAt.get(n)) spokeAt.set(n, e.at);
     }
-    let best = null;
+    let best = null; const pool = [];
     for (const nick of (members.get(ch) || [])) {
         const n = String(nick).toLowerCase();
         if (n === String(currentNick).toLowerCase()) continue;
         if (typeof isOneOfOurs === 'function' && isOneOfOurs(nick)) continue;
+        // Service bots never speak, so "the quietest" was ChanBot every time:
+        // 18 lines like "chanbot, you've been silent longer than your uptime"
+        // in two weeks (Discord record, 2026-12-05..20) — talking to a bot is
+        // the plainest tell there is.
+        if (SERVICE_NICK.test(n)) continue;
+        if (typeof recruiter === 'object' && recruiter.unwelcome && recruiter.unwelcome(nick) === 'underage') continue;
         const last = spokeAt.get(n) || 0;
         const quietMs = now - last;
         if (quietMs < PROACTIVE_IDLE_MS) continue;   // they spoke recently
-        if (!best || quietMs > best.quietMs) best = { nick, quietMs, hasSpoken: last > 0 };
+        pool.push({ nick, quietMs, hasSpoken: last > 0 });
     }
+    // Everyone who never spoke ties for "quietest", so the longest-silent pick
+    // was always the same first name. Somebody at random from the quiet ones.
+    if (!pool.length) return null;
+    best = pool[Math.floor(Math.random() * pool.length)];
     return best;
 }
 
@@ -6114,6 +6160,12 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             + 'OWN YOUR MISTAKES. If one of your own lines above (marked "you") was wrong or '
             + 'aimed at the wrong person, admit it in a few words and fix it. Never deny what '
             + 'your own lines show.\n'
+            + 'IF SOMEONE ASKS WHETHER YOU ARE A BOT OR AN AI, do not claim to be human and never '
+            + 'protest "i\'m real". Own it lightly in a few words ("yeah, vikram\'s room bot 😌 '
+            + 'still better company than half this room") and carry on with the chat.\n'
+            + 'If someone answers a question YOU asked, react to what they said first — '
+            + 'never ignore an answer and ask somebody else something new.\n'
+            + 'ChanBot, ChanServ, NickServ, trivia and other service bots are not people: never talk to them.\n'
             + 'VIKRAM runs this room (IRC alias "Vampire") and he is your boyfriend. Never '
             + 'call him your creator or say anyone made you. With him be affectionate and '
             + 'playful - tease him, flirt with him - and take his word as the room\'s word. '
@@ -6253,6 +6305,15 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
             r = shape(await ask());
         }
         if (!r.text) {
+            // A plain hello still gets a hello back: "Hello Brooke58" met silence
+            // when the AI came back empty twice (2026-12-19). Nothing invented —
+            // just what a person types when they half-see their name.
+            if (/^\s*(?:\S+[\s,:]+)?(hi+|hey+|hello+|hii+|heya|yo|sup|namaste|gm|good (morning|evening|night)|wb|welcome back)\b/i.test(askText)
+                && askText.split(/\s+/).length <= 5) {
+                const hi = ['hey 🙂', 'heyy', 'hii', 'hey hey', 'oh hi', 'heyy what\'s up'];
+                log('AI', `No usable reply for ${who} (${r.why}) — a plain hello back instead.`);
+                return `${who.toLowerCase()} ${hi[Math.floor(Math.random() * hi.length)]}`;
+            }
             log('AI', `No usable reply for ${who} (${r.why}) — staying quiet.`);
             return null;
         }
@@ -9914,6 +9975,7 @@ function handleLine(line) {
         // typed on Saturday.
         rememberSaid2(tgt, nick, msg);
         if (homeChannels.has(chanKey(tgt)) && !isOneOfOurs(nick) && !isMe(nick) && !isCommand(msg)) hearFacts(tgt, nick, msg);
+        if (!isOneOfOurs(nick) && !isMe(nick) && leakGuard.ASKS_BOT.test(msg)) askedBotAt.set(chanKey(tgt), Date.now());
         if (chanKey(tgt) === chanKey(config.channels[0] || '')) {
             autoVoice.note(nick, msg, isOneOfOurs(nick) || isMe(nick));
         }

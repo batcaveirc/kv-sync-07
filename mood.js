@@ -29,7 +29,9 @@ const DEF = Object.freeze({
     levels: { quiet: 0.35, normal: 0.45, chatty: 0.20 },   // how often each mood comes up
 });
 const SCALE = Object.freeze({ quiet: 0.3, normal: 1, chatty: 1.6 });
-const SKIP_PASSING = Object.freeze({ quiet: 0.35, normal: 0.1, chatty: 0 });
+// 2026-12-22: 0.35/0.1 → 0.1/0. Quiet spells covered ~3½ of a 5½-hour run and
+// people who said her name got nothing; tokens are not the constraint any more.
+const SKIP_PASSING = Object.freeze({ quiet: 0.1, normal: 0, chatty: 0 });
 
 class Mood {
     /** @param {{now?:()=>number, rand?:()=>number, log?:Function, opts?:object}} d */

@@ -197,8 +197,8 @@ jobs:
           VENICE_API_KEY: ${{ secrets.VENICE_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Per-person AI allowance; the owner is exempt. Over it: one joke, then quiet.
-          AI_USER_PER_10M: ${{ secrets.AI_USER_PER_10M || '5' }}
-          AI_USER_PER_DAY: ${{ secrets.AI_USER_PER_DAY || '25' }}
+          AI_USER_PER_10M: ${{ secrets.AI_USER_PER_10M || '8' }}
+          AI_USER_PER_DAY: ${{ secrets.AI_USER_PER_DAY || '60' }}
           # Phase 1 self-restart. PAT with 'workflow' scope; empty = no-op (cron
           # backstop keeps working). GITHUB_TOKEN cannot trigger new runs.
           # GITHUB_REPOSITORY is already set automatically by Actions.
