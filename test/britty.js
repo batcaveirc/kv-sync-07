@@ -4,6 +4,7 @@ let fails = 0;
 const c = (n, ok, d = '') => { if (!ok) fails++; console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${n}${ok || !d ? '' : ' — ' + d}`); };
 // Real replies, 2026-12-22.
 c('pet names and its follow-up question are dropped', tidy("it's Canberra, love! Knew that one, didn't you? What else would you like to know?") === "it's Canberra! Knew that one, didn't you?", tidy("it's Canberra, love! Knew that one, didn't you? What else would you like to know?"));
+c('Britty talking about itself is never passed on', tidy("ha, fair question — i'm the room bot, but everyone else is gloriously real") === '');
 (async () => {
     const sent = []; let t = 1e9;
     const b = new Britty({ send: (l) => sent.push(l), now: () => t, perDay: 2, timeoutMs: 50 });

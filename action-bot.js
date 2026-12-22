@@ -667,7 +667,12 @@ setInterval(() => { noticeTick(); }, 60000).unref?.();
 // Britty, BritChat's room bot, as a last resort (britty.js). She sits silently in
 // BRITTY_ROOM, because Britty only answers people it shares a channel with.
 const { Britty } = require('./britty');
-const BRITTY_ROOM = /^(0|off|false|no)$/i.test(process.env.BRITTY || 'on') ? '' : (process.env.BRITTY_ROOM || '#england');
+// Any of Britty's rooms will do. #england bans anyone sitting in #allindiachat.com
+// or #chatindian (j: bans) — both recruit rooms of hers — so #lobby comes first,
+// and a refused join moves on to the next (2026-12-22).
+const BRITTY_ROOMS = /^(0|off|false|no)$/i.test(process.env.BRITTY || 'on') ? []
+    : String(process.env.BRITTY_ROOM || '#lobby,#kisschat.co.uk,#england').split(',').map((x) => x.trim()).filter(Boolean);
+let BRITTY_ROOM = BRITTY_ROOMS[0] || '';
 const britty = new Britty({ send: (l) => send(l), log: (t, m) => log(t, m),
     perDay: Number(process.env.BRITTY_PER_DAY) || 15 });
 function hearFacts(chan, nick, msg) {
@@ -7315,12 +7320,14 @@ function handleCommand(chan, nick, message) {
             break;
         }
         case 'britty': {
-            // Owner's test of the Britty fallback: ,britty <question>
-            if (!owner) { reply('Access denied.'); break; }
+            // Owner's test of the Britty fallback: ,britty <question>. Everything about
+            // Britty is private: asked by DM, answered to the owner by notice, never
+            // in a room (owner, 2026-12-22: "make sure they are only dming").
+            if (!owner) { notice(nick, 'Access denied.'); break; }
             const q = args.join(' ').trim();
-            if (!q) { reply(`Britty: ${britty.ready ? `ready in ${BRITTY_ROOM}` : 'not ready'} · ${britty.used.length}/${britty.perDay} used today. Usage: ,britty <question>`); break; }
-            if (!britty.may(q)) { reply(britty.ready ? 'Not asking that one (cap, busy, or not something to send to another network\'s bot).' : 'Not ready — not in Britty\'s room yet.'); break; }
-            britty.ask(q, [nick]).then((a) => reply(a ? `Britty: ${a}` : 'Britty did not answer.'));
+            if (!q) { notice(nick, `Britty: ${britty.ready ? `ready in ${BRITTY_ROOM}` : 'not ready'} · ${britty.used.length}/${britty.perDay} used today. Usage: ,britty <question>`); break; }
+            if (!britty.may(q)) { notice(nick, britty.ready ? 'Not asking that one (cap, busy, or not something to send to another network\'s bot).' : 'Not ready — not in Britty\'s room yet.'); break; }
+            britty.ask(q, [nick]).then((a) => notice(nick, a ? `Britty: ${a}` : 'Britty did not answer.'));
             break;
         }
         case 'join': {
@@ -9142,6 +9149,14 @@ function handleLine(line) {
     // recruiter's list. Mark it banned so joinRecruitRooms stops hammering
     // every 5 min, and so ,recruit explain() reports it accurately. Once
     // per entry — a flapping ban would otherwise spam the owner.
+    if (['471', '473', '474', '475', '477', '489'].includes(command) && params[1] && BRITTY_ROOM
+            && chanKey(params[1]) === chanKey(BRITTY_ROOM)) {
+        const next = BRITTY_ROOMS[BRITTY_ROOMS.indexOf(BRITTY_ROOM) + 1] || '';
+        log('BRITTY', `${BRITTY_ROOM} refused me (${command})${next ? ` — trying ${next}` : ' — no room left, Britty fallback off'}`);
+        BRITTY_ROOM = next;
+        if (next) setTimeout(() => send(`JOIN ${next}`), 5000);
+        return;
+    }
     if (command === '474' && params[1] && !isOurChannel(params[1])
             && recruiter && recruiter.channels.some((c) => chanKey(c) === chanKey(params[1]))) {
         if (recruiter.markBanned(params[1], '474')) {

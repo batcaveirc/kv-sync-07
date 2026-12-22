@@ -22,7 +22,8 @@ function tidy(text) {
     // Drop its closing follow-up question ("What else would you like to know?").
     t = t.replace(/\s*(what else|anything else|what'?s your favou?rite|fancy a|shall i)[^.!?]*\?\s*$/i, '');
     t = t.replace(/\s+([,.!?])/g, '$1').replace(/^[,.\s]+/, '').trim();
-    if (!t) return '';
+    // Never pass on Britty talking about itself or its room ('i'm the room bot').
+    if (!t || /britty|room bot|\bi'?m a bot\b|\bbot here\b|this (room|chat|lobby)/i.test(t)) return '';
     return (t[0].toLowerCase() + t.slice(1)).slice(0, 240);
 }
 
