@@ -3168,13 +3168,13 @@ function handleOrder(chan, nick, msg) {
         case 'ban':     banUser(chan, target, why); break;
         case 'mute':    quietUser(chan, target, quietMinutes, why); break;
         case 'unmute':  sendFirst(`MODE ${chan} -q ${target}!*@*`);
-                        say(chan, `\x0309[MOD]\x03 ${target} un-quieted — ${why}.`); break;
+                        staffSay(chan, `\x0309[MOD]\x03 ${target} un-quieted — ${why}.`); break;
         case 'voice':   sendFirst(`MODE ${chan} +v ${target}`);
-                        say(chan, `\x0309[MOD]\x03 ${target} voiced — ${why}.`); break;
+                        staffSay(chan, `\x0309[MOD]\x03 ${target} voiced — ${why}.`); break;
         case 'devoice': sendFirst(`MODE ${chan} -v ${target}`);
-                        say(chan, `\x0304[MOD]\x03 ${target} de-voiced — ${why}.`); break;
+                        staffSay(chan, `\x0304[MOD]\x03 ${target} de-voiced — ${why}.`); break;
         case 'unban':   sendFirst(`MODE ${chan} -b ${target}!*@*`);
-                        say(chan, `\x0309[MOD]\x03 ${target} un-banned — ${why}.`); break;
+                        staffSay(chan, `\x0309[MOD]\x03 ${target} un-banned — ${why}.`); break;
         case 'warn':    warnUser(chan, target, why); break;
         default:        return false;
     }
@@ -3197,7 +3197,7 @@ function lockDoors(chan, why) {
     if (lockedByRaid.has(c)) return;
     lockedByRaid.add(c);
     send(`MODE ${chan} +i`);
-    say(chan, `\x0304[MOD]\x03 ${why} — invite-only for ${raidLockSec}s while this passes. 🦇`);
+    staffSay(chan, `\x0304[MOD]\x03 ${why} — invite-only for ${raidLockSec}s while this passes. 🦇`);
     log('MOD', `Raid lock on ${c}: ${why}`);
     setTimeout(() => {
         lockedByRaid.delete(c);
@@ -3670,7 +3670,7 @@ function watchForFeud(chan, nick, message) {
         }, mins * 60000);
     }
     // The room is told only that it is over, and neither name is used.
-    say(chan, '\x0306[MOD]\x03 That is enough — two of you are quiet for a few minutes. 🦇');
+    staffSay(chan, '\x0306[MOD]\x03 That is enough — two of you are quiet for a few minutes. 🦇');
     log('MOD', `Feud devoice in ${chan}: ${verdict.instigator} ${verdict.instigatorMin}m, `
         + `${verdict.other} ${verdict.otherMin}m`);
     return true;
@@ -3849,7 +3849,7 @@ function guardVictim(chan, attacker, message) {
 
     guardian.grant(ch, victim);
     send(`MODE ${chan} +o ${victim}`);
-    say(chan, `\x0309[GUARD]\x03 ${victim} — you are being targeted, so you have ops for `
+    guardTell(chan, victim, `\x0309[GUARD]\x03 ${victim} — you are being targeted, so you have ops for `
         + `${guardian.minutes}m. Deal with ${attacker} however you see fit. 🦇`);
     log('MOD', `Guardian: opped ${victim} in ${chan} (targeted by ${attacker}).`);
     notePersistentTargeting(chan, victim, attacker);
@@ -3941,7 +3941,7 @@ function notePersistentTargeting(chan, victim, attacker) {
     log('MOD', `${victim} targeted by ${hist.length} different nicks in 30m (${names}) `
         + '— registered-only for 10m.');
     send(`MODE ${chan} +R`);
-    say(chan, `\x0304[GUARD]\x03 ${victim} has been targeted by ${hist.length} different `
+    staffSay(chan, `\x0304[GUARD]\x03 ${victim} has been targeted by ${hist.length} different `
         + 'names in half an hour. Registered nicks only for 10 minutes. 🦇');
     for (const o of config.owners) {
         notice(o, `\x0304[GUARD]\x03 \x02${victim}\x02 targeted by ${hist.length} nicks in 30m: `
@@ -4903,6 +4903,25 @@ let modReportTimes = [];
 /** True when the room should see the reason (the old behaviour). */
 function publicReasons() { return MOD_PUBLIC === 'reasons'; }
 
+/**
+ * Staff-only news — what moderation did and why, alerts, service trouble — goes
+ * to the moderators privately, never to the room (owner, 2026-12-22: "not
+ * everything is for everyone to see so make sure its not posted on main"). The
+ * mods of our rooms and of the room it happened in, never ourselves or our bots.
+ */
+function staffSay(chan, text) {
+    const to = new Map();
+    for (const n of channelMods()) to.set(n.toLowerCase(), n);
+    for (const n of members.get(chanKey(chan)) || []) if (isChannelMod(chan, n) && !isMe(n)) to.set(n.toLowerCase(), n);
+    for (const n of [...to.values()]) if (!isOneOfOurs(n)) notice(n, text);
+    log('MOD', `[staff] ${String(text).replace(/[\x02\x03]\d{0,2}/g, '').slice(0, 160)}`);
+}
+/** Told to the person it concerns, and to the mods — not to the room. */
+function guardTell(chan, who, text) {
+    notice(who, text);
+    staffSay(chan, text);
+}
+
 /** The reason, privately, to the moderators present. Capped at 6 a minute. */
 function modReport(chan, nick, what, reason) {
     log('MOD', `${what} ${nick} in ${chan} — ${reason}`);
@@ -5095,7 +5114,7 @@ function rescueFromKick(chan, victim, kicker, reason) {
     if (hist.length >= 5) {
         if (hist.length === 5) {
             rescueLog.set(k, [...hist, now]);
-            say(chan, `\x0304[MOD]\x03 ${victim} has been kicked ${hist.length}x — standing down to `
+            staffSay(chan, `\x0304[MOD]\x03 ${victim} has been kicked ${hist.length}x — standing down to `
                 + `avoid a loop. ${config.owners[0] || 'An owner'} should step in.`);
         }
         return;
@@ -5107,7 +5126,7 @@ function rescueFromKick(chan, victim, kicker, reason) {
     send(`MODE ${chan} -b ${mask}`);                        // clear a direct ban
     send(`PRIVMSG ChanServ :UNBAN ${chan} ${mask}`);        // and any ChanServ one
     send(`PRIVMSG ChanServ :UNBAN ${chan} ${victim}`);
-    say(chan, `\x0304[MOD]\x03 ${victim} is protected — kicked by ${kicker}`
+    staffSay(chan, `\x0304[MOD]\x03 ${victim} is protected — kicked by ${kicker}`
         + `${reason ? ` (${reason})` : ''}. Invited back and bans cleared. 🦇`);
     log('MOD', `Rescued ${victim} after kick by ${kicker} in ${chan}`);
 }
@@ -5929,7 +5948,7 @@ async function screenNick(chan, nick) {
     if (clone) {
         banUser(chan, nick, `impersonating ${clone.who} with an abusive nick`);
         noteHostileArrival(chan, 'clone');
-        say(chan, `\x0304[MOD]\x03 That nick was built to target \x02${clone.who}\x02. `
+        staffSay(chan, `\x0304[MOD]\x03 That nick was built to target \x02${clone.who}\x02. `
             + `Banned on sight — ${clone.who}, you did not have to see that. 🦇`);
         log('MOD', `Clone attack: ${nick} targeted ${clone.who} (matched "${clone.word}").`);
         return;
@@ -7375,7 +7394,7 @@ function handleCommand(chan, nick, message) {
                 armedUntil = 0;
                 armedManualOff = arg === 'off' ? Date.now() : 0;
                 log('MOD', `${nick} set AI moderation ${arg}.`);
-                say(chan, `\x0306[MOD]\x03 AI moderation is \x02${arg.toUpperCase()}\x02`
+                staffSay(chan, `\x0306[MOD]\x03 AI moderation is \x02${arg.toUpperCase()}\x02`
                     + `${aiActive ? ' — the model can now remove people.'
                                   : ' — the model watches and reports; the word list still acts.'} 🦇`);
             } else {
@@ -7470,7 +7489,7 @@ function handleCommand(chan, nick, message) {
             if (moderatedRooms.has(chanKey(chan)) && deservesVoice(target, chan)) {
                 send(`MODE ${chan} +v ${target}`);
             }
-            say(chan, `\x0309[MOD]\x03 ${target} — slate wiped clean (${had} cleared) by ${nick}.`);
+            staffSay(chan, `\x0309[MOD]\x03 ${target} — slate wiped clean (${had} cleared) by ${nick}.`);
             break;
         }
 
@@ -9294,7 +9313,7 @@ function handleLine(line) {
                 if (!recentlyCalledOut.has(nick.toLowerCase())) {
                     recentlyCalledOut.set(nick.toLowerCase(), Date.now());
                     for (const c of config.channels) {
-                        say(c, `\x0304[MOD]\x03 \x02${nick}\x02 is using our standby's name and `
+                        staffSay(c, `\x0304[MOD]\x03 \x02${nick}\x02 is using our standby's name and `
                             + 'could not prove it. Granting nothing. 🦇');
                     }
                 }
@@ -9478,7 +9497,7 @@ function handleLine(line) {
         opped.delete(chanKey(c));
         log('MOD', `482 no-ops in ${c} — requesting ops from ChanServ.`);
         send(`PRIVMSG ChanServ :OP ${c} ${currentNick}`);
-        say(c, '\x0304[MOD]\x03 That needs ops and the server refused me. Asking ChanServ — try again in a moment.');
+        staffSay(c, '\x0304[MOD]\x03 That needs ops and the server refused me. Asking ChanServ — try again in a moment.');
     }
 
     // Track our own +o/-o so we know whether actions will actually land.

@@ -83,7 +83,7 @@ class Watch {
 
         const why = nasty && spammed ? 'spamming the room name alongside abuse'
             : nasty ? 'naming the room while being abusive'
-                : `named the room ${count}x in one line`;
+                : `naming this room ${count}x in one line`;
         this.remember(nick, chan, why, message);
         return { level: 'alert', why, count };
     }
