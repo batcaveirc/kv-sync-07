@@ -84,4 +84,19 @@ const JOIN_NOTE = 'Nobody spoke to you: this was said to the whole room and you 
     + 'not a question back every time, never a greeting, never their name at the start. '
     + 'If there is nothing worth adding, answer with just: SKIP';
 
-module.exports = { AutoAi, JOIN_NOTE, ACK, ASKS_ROOM };
+/**
+ * Is this line aimed at someone else? Their name first, with or without ':' or
+ * ',' — people here write "maverick kya doing" as often as "maverick: …". A
+ * 4+ letter start of a name counts ("spirit…" for MaverickSpirit90 does not;
+ * "mave…" does).
+ */
+function aimedAt(msg, people, me) {
+    const first = (String(msg || '').trim().split(/\s+/)[0] || '').replace(/[:,!?.]+$/, '').toLowerCase();
+    if (first.length < 2 || first === String(me || '').toLowerCase()) return false;
+    return (people || []).some((n) => {
+        const k = String(n || '').toLowerCase();
+        return k && k !== String(me || '').toLowerCase() && (k === first || (first.length >= 4 && k.startsWith(first)));
+    });
+}
+
+module.exports = { aimedAt, AutoAi, JOIN_NOTE, ACK, ASKS_ROOM };

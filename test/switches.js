@@ -31,6 +31,13 @@ srv.listen(0, '127.0.0.1', async () => {
   await wait(6000);
   const say = async (who, t, room = '#batcave', ms = 1500) => { out.length = 0; sock.write(`:${who}!u@h PRIVMSG ${room} :${t}\r\n`); await wait(ms); return out.slice(); };
   // ,off
+  // The vhost is applied a moment after login: she turns it off when it shows.
+  const hs0 = out.filter((l) => /^PRIVMSG HostServ :OFF/.test(l)).length;
+  sock.write(':srv 396 Dracula Just.Here.For.Fun :is now your displayed host\r\n'); await wait(800);
+  c('the vhost shows up after login: she asks HostServ to turn it off', out.filter((l) => /^PRIVMSG HostServ :OFF/.test(l)).length > hs0, out.slice(-5).join(' | '));
+  const hs1 = out.filter((l) => /^PRIVMSG HostServ :OFF/.test(l)).length;
+  sock.write(':srv 396 Dracula a1b.c2d.IP :is now your displayed host\r\n'); await wait(800);
+  c('…and leaves a plain cloak alone', out.filter((l) => /^PRIVMSG HostServ :OFF/.test(l)).length === hs1);
   let o = await say('Vikram', ',off');
   c(',off is answered to the owner privately', o.some((l) => /^NOTICE Vikram :Off everywhere/.test(l)), o.join(' | '));
   o = await say('Vikram', 'hi Dracula how are you', '#batcave', 6000);

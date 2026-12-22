@@ -2987,6 +2987,8 @@ function foldNick(sNick) {
  * replaced her, so the bot moderated its own game dealer in front of the room.
  * A host cannot drift when somebody is renamed.
  */
+const KNOWN_VHOSTS = /^(just\.here\.for\.fun|got\.my\.eyes\.onu|sat\.chit\.ananda|keeping\.the\.night\.company)$/i;
+const vhostOff = { at: 0, tries: 0, gaveUp: false };
 const OUR_HOSTS = new Set(list(process.env.OUR_HOSTS).map((h) => String(h).toLowerCase()));
 const { bannedUs } = require('./banwatch');
 const banCheck = new Map();      // room -> masks being collected
@@ -9242,6 +9244,26 @@ function handleLine(line) {
             }
         }
     }
+    // 396 = "is now your displayed host". Services apply the vhost a moment AFTER
+    // login, so the OFF sent on 900 lost the race and both bots still showed it
+    // live (WHOIS 2026-12-22 21:49). React to the host actually being shown.
+    if (command === '396' && !VHOST_ON) {
+        const shown = String(params[1] || '').toLowerCase();
+        if (KNOWN_VHOSTS.test(shown) || OUR_HOSTS.has(shown)) {
+            if (Date.now() - vhostOff.at > 15000 && vhostOff.tries < 5) {
+                vhostOff.at = Date.now(); vhostOff.tries += 1;
+                log('INFO', `Vhost ${shown} was applied — asking HostServ to turn it off (try ${vhostOff.tries}).`);
+                send('PRIVMSG HostServ :OFF');
+            } else if (vhostOff.tries >= 5 && !vhostOff.gaveUp) {
+                vhostOff.gaveUp = true;
+                log('WARN', `Vhost ${shown} keeps coming back after 5 tries — leaving it.`);
+            }
+        } else {
+            log('OK', 'Displayed host is now the plain cloak (no vhost).');
+        }
+    }
+    // HostServ's own answer, so a refusal is never silent.
+    if (command === 'NOTICE' && /^hostserv$/i.test(nick || '')) log('INFO', `HostServ: ${String(msg).slice(0, 200)}`);
     // ChanServ talks back in NOTICEs. Both the history command and the services
     // health check listen here; each is inert unless it is actually waiting.
     // The answer to a challenge. Only ever grants ops — never anything else,
@@ -10487,7 +10509,7 @@ function handleLine(line) {
             const present = [...new Set([...(members.get(chanKey(tgt)) || []), ...lines.slice(-30).map((e) => e && e.nick).filter(Boolean)])]
                 .filter((n) => n.toLowerCase() !== String(nick).toLowerCase());
             const why = autoAi.decide(tgt, { msg, fromUs: false, lastOursAt: ours ? ours.at : 0, humanLinesSinceOurs: since,
-                aimedElsewhere: Away.aimedElsewhere(msg, present, currentNick) });
+                aimedElsewhere: Away.aimedElsewhere(msg, present, currentNick) || require('./autoai').aimedAt(msg, present, currentNick) });
             if (why && aiRateOk()) {
                 autoAi.joined(tgt);
                 getAIResponse(msg, nick, tgt, { free: true, note: AUTOAI_NOTE }).then((r) => {
