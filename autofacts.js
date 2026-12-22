@@ -6,7 +6,7 @@
 // real room lines there (test_autofacts.py). Only: where they are from / live,
 // what they like, favourites, job or studies, name, birthday. Never age, health,
 // religion, relationships, money, kinks or anything sexual; never another person.
-const MAX_PER = 6;
+const MAX_PER = 8;   // 2026-12-22: 6 → 8, room for what she notices herself (aimemory.js)
 const MAX_PEOPLE = 400;
 const SENSITIVE = /\b(sex\w*|nude|horny|boob\w*|dick|pussy|porn\w*|fuck\w*|lund|chut\w*|depress\w*|cancer|sick|ill|hospital|medicine|pregnan\w*|hindu|muslim|islam|christian|sikh|caste|religion|gay|lesbian|bisexual|trans\w*|married|divorc\w*|wife|husband|boyfriend|girlfriend|salary|money|loan|bdsm|kink\w*|fetish\w*|humiliat\w*|punish\w*|slave\w*|domina\w*|submiss\w*|spank\w*|\d{1,3}\s*(yo|yrs?|years?))\b/i;
 const PATTERNS = [
@@ -73,6 +73,22 @@ class Facts {
         return added;
     }
 
+    /** A fact she noticed herself (aimemory.js). False if already known. */
+    note(nick, fact) {
+        const k = String(nick || '').toLowerCase(), f = String(fact || '').trim();
+        if (!k || !f) return false;
+        const have = this.people.get(k) || [];
+        const words = (x) => new Set(x.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
+        const fw = words(f);
+        if (have.some((h) => h.toLowerCase() === f.toLowerCase()
+            || (fw.size && [...fw].filter((w) => words(h).has(w)).length >= Math.max(2, fw.size - 1)))) return false;
+        this.people.delete(k);
+        this.people.set(k, have.concat([f]).slice(-MAX_PER));
+        while (this.people.size > MAX_PEOPLE) this.people.delete(this.people.keys().next().value);
+        this.dirty = true;
+        return true;
+    }
+
     promptLine(nicks) {
         const lines = [...new Set(nicks.filter(Boolean))].filter((n) => this.people.has(String(n).toLowerCase()))
             .map((n) => `${n}: ${this.people.get(String(n).toLowerCase()).join(', ')}`);
@@ -83,4 +99,4 @@ class Facts {
     dumps() { return JSON.stringify(Object.fromEntries(this.people)); }
 }
 
-module.exports = { extract, Facts };
+module.exports = { extract, Facts, SENSITIVE };

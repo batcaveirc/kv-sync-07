@@ -640,13 +640,43 @@ console.log(`[MEMORY] ${ownerMemory.entries.length} thing(s) the owner told me, 
 const peopleFacts = new (require('./autofacts').Facts)(openOr(process.env.PEOPLE_FACTS));
 const savePeopleFacts = sealedSaver('PEOPLE_FACTS');
 let factsSavedAt = 0;
+// What she notices herself, by AI, every so often (aimemory.js, 2026-12-22).
+const { Noticer } = require('./aimemory');
+const noticer = new Noticer({
+    every: (Number(process.env.AUTOMEM_EVERY_MIN) || 15) * 60000,
+    ask: async (system, lines) => {
+        const d = await groqChat({ model: config.groqModel, temperature: 0.3, max_tokens: 220,
+            messages: [{ role: 'system', content: system }, { role: 'user', content: lines }] });
+        return d?.choices?.[0]?.message?.content || '';
+    },
+});
+function savePeopleFactsSoon() {
+    if (!peopleFacts.dirty || Date.now() - factsSavedAt < 5 * 60000 || !process.env.MEMORY_KEY) return;
+    factsSavedAt = Date.now(); peopleFacts.dirty = false;
+    savePeopleFacts(peopleFacts.dumps()).catch((e) => { peopleFacts.dirty = true; log('FACTS', `not saved: ${e.message}`); });
+}
+async function noticeTick() {
+    if (/^(0|off|false|no)$/i.test(process.env.AUTOMEM || 'on') || !noticer.due() || !aiRateOk()) { savePeopleFactsSoon(); return; }
+    try {
+        const kept = await noticer.pass(peopleFacts);
+        if (kept.length) log('FACTS', `noticed ${kept.length} thing(s) about ${[...new Set(kept.map((k) => k[0]))].join(', ')}`);
+    } catch (e) { log('FACTS', `noticing failed: ${e.message}`); }
+    savePeopleFactsSoon();
+}
+setInterval(() => { noticeTick(); }, 60000).unref?.();
+// Britty, BritChat's room bot, as a last resort (britty.js). She sits silently in
+// BRITTY_ROOM, because Britty only answers people it shares a channel with.
+const { Britty } = require('./britty');
+const BRITTY_ROOM = /^(0|off|false|no)$/i.test(process.env.BRITTY || 'on') ? '' : (process.env.BRITTY_ROOM || '#england');
+const britty = new Britty({ send: (l) => send(l), log: (t, m) => log(t, m),
+    perDay: Number(process.env.BRITTY_PER_DAY) || 15 });
 function hearFacts(chan, nick, msg) {
     try {
         const people = [...(members.get(chanKey(chan)) || [])];
-        if (!peopleFacts.hear(nick, msg, people).length || Date.now() - factsSavedAt < 5 * 60000) return;
-        factsSavedAt = Date.now();
-        if (!process.env.MEMORY_KEY) return;                       // never saved in plain text
-        savePeopleFacts(peopleFacts.dumps()).catch((e) => log('FACTS', `not saved: ${e.message}`));
+        noticer.hear(nick, msg);
+        // A fact heard inside the 5-minute save window used to be dropped for good;
+        // now it stays dirty and the next tick saves it.
+        if (peopleFacts.hear(nick, msg, people).length) savePeopleFactsSoon();
     } catch (e) { log('FACTS', e.message); }
 }
 console.log(`[FACTS] remembering small things about ${peopleFacts.people.size} people from earlier runs.`);
@@ -6256,7 +6286,11 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
         const named = String(prompt).match(/[A-Za-z][A-Za-z0-9_\-^|]{2,}/g) || [];
         const told = ownerMemory.promptLines([who, ...named]);
         if (told) messages.push({ role: 'system', content: told });
-        const facts = peopleFacts.promptLine([who, ...named]);
+        // Who else has been talking lately: she knows the room, not just the speaker
+        // (owner, 2026-12-22: "they know everyone").
+        const talking = [...new Set((recentSaid.get(chanKey(chan || '')) || []).map((e) => e && e.nick)
+            .filter((n) => n && !isMe(n) && !isOneOfOurs(n)))].slice(-5);
+        const facts = peopleFacts.promptLine([who, ...named, ...talking]);
         if (facts) messages.push({ role: 'system', content: facts });
     } catch (e) { /* memory must never block an answer */ }
     // Drop our OWN name if the line opens by addressing us ("DarkCloud: wlcm"),
@@ -6313,6 +6347,11 @@ async function getAIResponse(prompt, who, chan, opts = {}) {
                 const hi = ['hey 🙂', 'heyy', 'hii', 'hey hey', 'oh hi', 'heyy what\'s up'];
                 log('AI', `No usable reply for ${who} (${r.why}) — a plain hello back instead.`);
                 return `${who.toLowerCase()} ${hi[Math.floor(Math.random() * hi.length)]}`;
+            }
+            // A real question our AI could not answer: ask Britty (britty.js).
+            if (/\?|^\s*(what|why|how|who|where|when|which|kya|kaun|kab|kahan|kaise)\b/i.test(askText) && britty.may(askText)) {
+                const b = await britty.ask(askText, [who, currentNick, config.nick]);
+                if (b) { log('BRITTY', `answered for ${who}`); return `${who.toLowerCase()} ${b}`; }
             }
             log('AI', `No usable reply for ${who} (${r.why}) — staying quiet.`);
             return null;
@@ -6985,7 +7024,7 @@ function handleCommand(chan, nick, message) {
                 reply('\x02Room\x02: ,moderate · ,active · ,mod on|off (this room: ,mod on|off #room) · ,door · '
                     + ',letin · ,autovoice · ,history · ,fun · ,topic (today\'s topic) · ,announce · '
                     + ',mass kick|ban|voice|devoice');
-                reply('\x02Memory\x02 (owner): ,remember <something> · ,forget <word> · ,memory (in the trust room) — or just tell me by name: "remember ...", "from now on ..."');
+                reply('\x02Memory\x02 (owner): ,remember <something> · ,forget <word> · ,memory (in the trust room; also what I noticed myself) — or just tell me by name: "remember ...", "from now on ..." · ,britty <question> (test the Britty fallback)');
                 reply('\x02Bot\x02: ,join|,part #room · ,rooms · ,access · '
                     + ',host on|off|status (welcomes, icebreakers, invites; an owner\'s on can only be undone by an owner) · '
                     + ',recruit on|off|now|all · ,hopup [now] · ,badword · ,strict · ,linkfilter · ,raidguard · '
@@ -7270,7 +7309,18 @@ function handleCommand(chan, nick, message) {
         case 'memory': {
             if (!owner && !admin) { reply('Access denied.'); break; }
             const inTrust = TRUST_CHANNEL && chanKey(chan) === chanKey(TRUST_CHANNEL);
-            for (const line of ownerMemory.summary()) { if (inTrust) say(chan, line); else notice(nick, line); }
+            const auto = [`Auto-memory: ${peopleFacts.people.size} people remembered.`
+                + (noticer.recent.length ? ' Latest: ' + noticer.recent.slice(-6).map(([n, f]) => `${n} — ${f}`).join('; ') : '')];
+            for (const line of ownerMemory.summary().concat(auto)) { if (inTrust) say(chan, line); else notice(nick, line); }
+            break;
+        }
+        case 'britty': {
+            // Owner's test of the Britty fallback: ,britty <question>
+            if (!owner) { reply('Access denied.'); break; }
+            const q = args.join(' ').trim();
+            if (!q) { reply(`Britty: ${britty.ready ? `ready in ${BRITTY_ROOM}` : 'not ready'} · ${britty.used.length}/${britty.perDay} used today. Usage: ,britty <question>`); break; }
+            if (!britty.may(q)) { reply(britty.ready ? 'Not asking that one (cap, busy, or not something to send to another network\'s bot).' : 'Not ready — not in Britty\'s room yet.'); break; }
+            britty.ask(q, [nick]).then((a) => reply(a ? `Britty: ${a}` : 'Britty did not answer.'));
             break;
         }
         case 'join': {
@@ -9067,6 +9117,11 @@ function handleLine(line) {
     // Remember every user@host we see — needed for bans that actually hold.
     const userHost = (prefix.match(/^:\S+?!(\S+)/) || [])[1];
     if (nick && userHost) { hostOf.set(nick.toLowerCase(), userHost); rememberHost(nick, userHost); }
+    if (command === 'PRIVMSG' && nick && /^britty$/i.test(nick) && !String(tgt || '').startsWith('#')
+        && /^boty@/i.test(userHost || '')) {
+        britty.hear(String(msg || ''));
+        return;
+    }
 
     // 482 = we tried an op-only action without ops. Drop the stale ops flag so
     // requireOps() stops lying, and ask ChanServ to fix it.
@@ -9627,6 +9682,11 @@ function handleLine(line) {
         const c = (tgt || msg).replace(/^:/, '');
         ourJoinAt.set(chanKey(c), Date.now());
         log('OK', `Joined ${c}`);
+        if (BRITTY_ROOM && chanKey(c) === chanKey(BRITTY_ROOM)) { britty.ready = true; log('BRITTY', `sitting quietly in ${c}`); }
+        if (BRITTY_ROOM && !britty.ready && !britty.joinSent && isOurChannel(c)) {
+            britty.joinSent = true;
+            setTimeout(() => { send('ACCEPT +Britty'); send(`JOIN ${BRITTY_ROOM}`); }, 20000);
+        }
         if (isOurChannel(c)) {
             send(`PRIVMSG ChanServ :OP ${c} ${currentNick}`);   // claim ops up front
             entitle(c);                                         // and the flags to stay
@@ -9914,6 +9974,7 @@ function handleLine(line) {
         return;
     }
 
+    if (command === 'PRIVMSG' && nick && /^#/.test(tgt || '') && BRITTY_ROOM && chanKey(tgt) === chanKey(BRITTY_ROOM)) return;
     if (command === 'PRIVMSG' && nick && /^#/.test(tgt || '') && !isOurChannel(tgt)) {
         // Phase 2.5: capture memory from recruit rooms too, tagged by room. If
         // this person later walks into #batcave, the bot already knows what
