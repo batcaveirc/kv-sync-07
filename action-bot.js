@@ -2153,13 +2153,23 @@ const { scrubPlatform } = require('./scrub');
 // Rooms that refused or removed us: never knocked on again for a day (2026-12-22:
 // one room was joined 34 times in a run, and rejoining after a kick is how a bot
 // gets banned). The owner's own ,join clears a room from it.
+// Kicked or banned = out for good, saved across restarts, until the owner types
+// ,join (owner, 2026-12-22). A full or invite-only room is a one-day wait.
+const FOREVER = 0;
 const stayOut = new Map();
+for (const [k, e] of Object.entries((typeof switches !== 'undefined' && switches.stayOut) || {})) stayOut.set(k, e);
 function keepOut(room, why, ms = 24 * 3600000) {
     const k = chanKey(room);
     if (!k || (typeof homeChannels !== 'undefined' && homeChannels.has(k))) return;
     const was = stayOut.get(k);
-    stayOut.set(k, { until: Date.now() + ms, why });
-    if (!was) log('STAYOUT', `${room}: ${why} — not rejoining for ${Math.round(ms / 3600000)}h`);
+    const e = { until: ms === FOREVER ? 0 : Date.now() + ms, why };
+    stayOut.set(k, e);
+    if (typeof switches !== 'undefined') { switches.stayOut[k] = e; switches.persist(); }
+    if (!was || (was.until && !e.until)) {
+        const how = e.until ? `for ${Math.round(ms / 3600000)}h` : 'until the owner says ,join';
+        log('STAYOUT', `${room}: ${why} — staying out ${how}`);
+        botLog(`🚪 Staying out of ${room} ${how} — ${why}.`);
+    }
     if (typeof recruiter !== 'undefined' && recruiter && recruiter.channels.some((c) => chanKey(c) === k)) {
         recruiter.markBanned(room, why.slice(0, 40)); flushRecruitBans(recruiter);
     }
@@ -2167,7 +2177,11 @@ function keepOut(room, why, ms = 24 * 3600000) {
 function stayingOut(room) {
     const e = stayOut.get(chanKey(room));
     if (!e) return false;
-    if (Date.now() > e.until) { stayOut.delete(chanKey(room)); return false; }
+    if (e.until && Date.now() > e.until) {
+        stayOut.delete(chanKey(room));
+        if (typeof switches !== 'undefined') { delete switches.stayOut[chanKey(room)]; switches.persist(); }
+        return false;
+    }
     return true;
 }
 let platformDropLogged = 0;
@@ -4092,6 +4106,28 @@ function isHomeChannelRoom(room) {
     const r = String(room || '').toLowerCase();
     if (!r) return true;                           // default is home
     return (config.channels || []).some((c) => String(c).toLowerCase() === r);
+}
+
+/**
+ * Something the owner should read when not around — kicked, banned, locked out,
+ * switched off — goes to the Discord #bot-logs channel (owner, 2026-12-22). This
+ * bot is not on Discord, so it says it on #batcave-trust as `::log {json}` and
+ * Andromeda, who is, posts it there. Never chat, never users' addresses. Capped
+ * at 20 per 10 minutes; the same line is not repeated within 10 minutes.
+ */
+const BOTLOG_SENT = [];
+const BOTLOG_SEEN = new Map();
+function botLog(text) {
+    const t = Date.now();
+    const line = String(text || '').replace(/[\x00-\x1f]/g, '').slice(0, 300);
+    if (!line) return;
+    if (t - (BOTLOG_SEEN.get(line) || 0) < 600000) return;
+    while (BOTLOG_SENT.length && t - BOTLOG_SENT[0] > 600000) BOTLOG_SENT.shift();
+    if (BOTLOG_SENT.length >= 20) return;
+    BOTLOG_SEEN.set(line, t); BOTLOG_SENT.push(t);
+    if (BOTLOG_SEEN.size > 200) for (const [k, v] of BOTLOG_SEEN) if (t - v > 600000) BOTLOG_SEEN.delete(k);
+    log('BOTLOG', line);
+    try { if (ready && TRUST_CHANNEL) send(`PRIVMSG ${TRUST_CHANNEL} :::log ${JSON.stringify({ t: line })}`); } catch (e) { /* not connected yet */ }
 }
 
 // Token-bucket rate-limit for trust broadcasts (NOT for heartbeat — that is
@@ -7122,6 +7158,7 @@ function handleCommand(chan, nick, message) {
         case 'on': {
             if (!admin) { reply('Access denied.'); break; }
             const turnOn = cmd === 'on';
+            botLog(`${turnOn ? '▶️ Switched on' : '⏸️ Switched off'}${roomGiven ? ` in ${roomGiven}` : ' everywhere'} by ${nick}.`);
             switches.bypass = true;
             try {
                 if (roomGiven) {
@@ -7533,6 +7570,7 @@ function handleCommand(chan, nick, message) {
             const room = target.startsWith('#') ? target : '#' + target;
             if (isOurChannel(room)) { reply( `Already in ${room}.`); break; }
             stayOut.delete(chanKey(room));      // the owner's choice overrides a stay-out
+            if (switches.stayOut[chanKey(room)]) { delete switches.stayOut[chanKey(room)]; switches.persist(); }
             channelSet.add(chanKey(room));
             config.channels.push(room);
             send(`JOIN ${room}`);
@@ -9386,7 +9424,7 @@ function handleLine(line) {
     const REFUSED = { 470: 'room full (forwarded)', 471: 'room full', 473: 'invite-only', 474: 'banned',
         475: 'needs a key', 477: 'needs a registered nick', 489: 'needs a secure connection', 520: 'opers only' };
     if (REFUSED[command] && params[1] && /^#/.test(params[1]) && !homeChannels.has(chanKey(params[1]))) {
-        keepOut(params[1], REFUSED[command]);
+        keepOut(params[1], REFUSED[command], command === '474' ? FOREVER : 24 * 3600000);
         if (command === '470' && params[2] && /^#/.test(params[2]) && !isOurChannel(params[2])) {
             const to = params[2];
             setTimeout(() => { send(`PART ${to}`); members.delete(chanKey(to)); }, 3000);
@@ -9427,6 +9465,7 @@ function handleLine(line) {
         if (tried > 3) {
             if (tried === 4) {
                 log('ERR', `Locked out of ${chan} (${command}) after three attempts — giving up.`);
+                botLog(`🔒 Locked out of our own room ${chan} (${command}: ${String(params[2] || '').slice(0, 80) || 'no reason given'}) as ${currentNick} — someone needs to invite me.`);
                 for (const o of config.owners) {
                     // Say WHO was refused and WHY (2026-12-01: a 474 in both rooms,
                     // and nothing said which nick or what the server's reason was).
@@ -9451,10 +9490,11 @@ function handleLine(line) {
         const uh = hostOf.get(String(currentNick).toLowerCase()) || '';
         const acct = accountOf.get(String(currentNick).toLowerCase()) || config.nsAccount || '';
         const hit = bannedUs(masks, { nick: currentNick, ident: uh.split('@')[0] || config.ident, host: uh.split('@')[1] || '',
-            oldHosts: [...OUR_HOSTS], accounts: acct ? [acct] : [], realname: config.realname, channels: [...members.keys()] });
+            oldHosts: [], accounts: acct ? [acct] : [], realname: config.realname, channels: [...members.keys()] });
         if (hit) {
             log('BANWATCH', `${room} bans ${hit.why} (${hit.mask}) — leaving and staying out`);
             send(`PART ${room}`);
+            keepOut(room, `its ban list covers ${hit.why}`, FOREVER);
             members.delete(chanKey(room));
             if (recruiter) { recruiter.markBanned(room, 'banlist'); flushRecruitBans(recruiter); }
             if (BRITTY_ROOM && chanKey(room) === chanKey(BRITTY_ROOM)) {
@@ -10233,12 +10273,15 @@ function handleLine(line) {
             revertNick(`kicked from ${tgt}`);
             // Our own rooms we go straight back to. Someone else's room after its op
             // removed us — never: walking back in is how a bot gets banned.
-            if (homeChannels.has(chanKey(tgt)) || chanKey(tgt) === chanKey(TRUST_CHANNEL)) setTimeout(() => send(`JOIN ${tgt}`), 3000);
+            if (homeChannels.has(chanKey(tgt)) || chanKey(tgt) === chanKey(TRUST_CHANNEL)) {
+                botLog(`👢 Kicked from ${tgt} by ${nick} — going back in.`);
+                setTimeout(() => send(`JOIN ${tgt}`), 3000);
+            }
             else {
                 // A room we were sent into with ,join is dropped from our list too.
                 channelSet.delete(chanKey(tgt));
                 config.channels = config.channels.filter((c) => chanKey(c) !== chanKey(tgt));
-                keepOut(tgt, `kicked by ${nick}`, 7 * 24 * 3600000);
+                keepOut(tgt, `kicked by ${nick}${params[2] ? ` (${String(params.slice(2).join(' ')).replace(/^:/, '').slice(0, 80)})` : ''}`, FOREVER);
             }
         } else if (ready && nick && nick.toLowerCase() !== currentNick.toLowerCase()
                    && !isOwner(nick)

@@ -9,7 +9,9 @@ const srv = net.createServer((s) => { sock = s; s.on('error', () => {}); let buf
       if (/^NICK/.test(l)) setTimeout(() => s.write(':f 001 Dracula :hi\r\n'), 30);
       if (/^PING/.test(l)) s.write('PONG :x\r\n');
       if (/^JOIN #full/.test(l)) { s.write(':f 470 Dracula #full #elsewhere :room full, transferred\r\n:Dracula!b@h JOIN #elsewhere * :b\r\n'); continue; }
-      if (/^MODE #guest b/.test(l)) { s.write(':f 367 Dracula #guest *!*@Just.Here.For.Fun op 1\r\n:f 368 Dracula #guest :End\r\n'); continue; }
+      if (/^MODE #guest b/.test(l)) { s.write(':f 367 Dracula #guest Dracula!*@* op 1\r\n:f 368 Dracula #guest :End\r\n'); continue; }
+      // Bans on the OLD vhost no longer count: both vhosts were replaced (owner, 2026-12-22).
+      if (/^MODE #oldhost b/.test(l)) { s.write(':f 367 Dracula #oldhost *!*@Just.Here.For.Fun op 1\r\n:f 368 Dracula #oldhost :End\r\n'); continue; }
       if (/^JOIN (\S+)/.test(l)) setTimeout(() => s.write(`:Dracula!b@h JOIN ${l.match(/^JOIN (\S+)/)[1]} * :b\r\n`), 20);
       if (/^NAMES (\S+)/.test(l)) { const c = l.match(/^NAMES (\S+)/)[1];
         s.write(`:f 353 Dracula = ${c} :@Dracula @Vikram Ridhima Umbra9\r\n:f 366 Dracula ${c} :End\r\n`); }
@@ -87,11 +89,17 @@ srv.listen(0, '127.0.0.1', async () => {
   sock.write(':Vikram!u@h PRIVMSG #batcave :,join #full\r\n'); await wait(5000);
   c('forwarded out of a full room, she leaves where she was sent', out.some((l) => /^PART #elsewhere/.test(l)), out.join(' | '));
   out.length = 0;
-  sock.write(':Vikram!u@h PRIVMSG #batcave :,join #guest\r\n'); await wait(5000);
-  c('a room that bans her old vhost: she reads the bans and leaves', out.some((l) => /^PART #guest/.test(l)), out.join(' | '));
+  sock.write(':Vikram!u@h PRIVMSG #batcave :,join #guest\r\n'); await wait(12000);   // the PART waits its turn in the paced queue
+  c('a room whose bans cover her: she reads them and leaves', out.some((l) => /^PART #guest/.test(l)), log.split('\n').filter((l) => /DBG|BANWATCH|STAYOUT/.test(l)).join(' / '));
+  c('…stays out until the owner says ,join', /STAYOUT.*#guest.*until the owner says ,join/.test(log), log.split('\n').filter((l) => /STAYOUT/.test(l)).join(' / '));
+  c('…and reports it on #batcave-trust for Discord #bot-logs', out.some((l) => /^PRIVMSG #batcave-trust :::log \{"t":".*#guest/.test(l)), out.filter((l) => /::log/.test(l)).join(' | '));
+  out.length = 0;
+  sock.write(':Vikram!u@h PRIVMSG #batcave :,join #oldhost\r\n'); await wait(5000);
+  c('a ban on her OLD vhost no longer counts: she stays', !out.some((l) => /^PART #oldhost/.test(l)), out.join(' | '));
   out.length = 0;
   sock.write(':op!o@h KICK #kiss Dracula :go away\r\n'); await wait(5000);
   c('kicked from a room that is not hers: she does not walk back in', !out.some((l) => /^JOIN #kiss/.test(l)), out.join(' | '));
+  c('…ever, until the owner says ,join', /STAYOUT.*#kiss.*until the owner says ,join/.test(log), log.split('\n').filter((l) => /STAYOUT/.test(l)).join(' / '));
   sock.write(':op!o@h KICK #batcave Dracula :oops\r\n'); await wait(5000);
   c('kicked from her own room: she goes back', out.some((l) => /^JOIN #batcave/.test(l)), out.join(' | '));
   bot.kill(); srv.close();

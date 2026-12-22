@@ -12,6 +12,10 @@ class Switches {
         this.off = false;
         this.offRooms = new Set();
         this.autoai = new Set();
+        // Rooms that kicked or banned us, kept across restarts (owner, 2026-12-22:
+        // "if kicked or banned from now on you stay out of those rooms").
+        // { room: { until: ms (0 = until the owner says ,join), why } }
+        this.stayOut = {};
         this.save = save;
         this.log = log;
         this.bypass = false;       // set while answering ,on / ,off themselves
@@ -21,10 +25,15 @@ class Switches {
             this.off = !!o.off;
             (o.offRooms || []).forEach((r) => this.offRooms.add(String(r).toLowerCase()));
             (o.autoai || []).forEach((r) => this.autoai.add(String(r).toLowerCase()));
+            if (o.stayOut && typeof o.stayOut === 'object') this.stayOut = { ...o.stayOut };
             this._saved = this.json();
         } catch (e) { log('SWITCH', `could not read saved switches: ${e.message}`); }
     }
-    json() { return JSON.stringify({ off: this.off, offRooms: [...this.offRooms], autoai: [...this.autoai] }); }
+    json() {
+        const now = Date.now();
+        const stay = Object.fromEntries(Object.entries(this.stayOut).filter(([, e]) => e && (!e.until || e.until > now)));
+        return JSON.stringify({ off: this.off, offRooms: [...this.offRooms], autoai: [...this.autoai], stayOut: stay });
+    }
     persist() {
         const j = this.json();
         if (j === this._saved || !this.save) return;
