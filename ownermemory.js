@@ -24,23 +24,30 @@ function keyBuf() {
     return /^[0-9a-f]{64}$/i.test(k) ? Buffer.from(k, 'hex') : null;
 }
 /** "enc:<iv>.<tag>.<data>" (base64url). Plain text passes through when there is no key. */
+// Compressed before sealing ("encz:"): INVITED is 38.7 KB of JSON, sealed it was
+// ~52 KB — over GitHub's 48 KB limit for a variable, so every save of it was
+// refused from 2026-12-04 on and the old plain copy stayed in the public logs.
+// "enc:" (uncompressed) is still read.
+const zlib = require('zlib');
 function seal(plain) {
     const key = keyBuf();
     if (!key) return null;
     const iv = crypto.randomBytes(12);
     const c = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const data = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
-    return `enc:${iv.toString('base64url')}.${c.getAuthTag().toString('base64url')}.${data.toString('base64url')}`;
+    const data = Buffer.concat([c.update(zlib.deflateRawSync(Buffer.from(String(plain), 'utf8'))), c.final()]);
+    return `encz:${iv.toString('base64url')}.${c.getAuthTag().toString('base64url')}.${data.toString('base64url')}`;
 }
 function open(stored) {
     const s = String(stored || '');
-    if (!s.startsWith('enc:')) return s;                 // older plain value: read once, re-saved sealed
+    const z = s.startsWith('encz:');
+    if (!z && !s.startsWith('enc:')) return s;           // older plain value: read once, re-saved sealed
     const key = keyBuf();
     if (!key) throw new Error('sealed value but no MEMORY_KEY');
-    const [iv, tag, data] = s.slice(4).split('.').map((x) => Buffer.from(x, 'base64url'));
+    const [iv, tag, data] = s.slice(z ? 5 : 4).split('.').map((x) => Buffer.from(x, 'base64url'));
     const d = crypto.createDecipheriv('aes-256-gcm', key, iv);
     d.setAuthTag(tag);
-    return Buffer.concat([d.update(data), d.final()]).toString('utf8');
+    const out = Buffer.concat([d.update(data), d.final()]);
+    return (z ? zlib.inflateRawSync(out) : out).toString('utf8');
 }
 
 const RULE_START = /^(from now on|always|never|don'?t|do not|stop|whenever|every time|if anyone|when (someone|anyone)|be (nice|nicer|rude|kind|sweet)|treat|make sure)\b/i;

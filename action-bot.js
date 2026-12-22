@@ -618,7 +618,7 @@ console.log(`[INVITED] ${invitedList.size} invitation(s) remembered from earlier
 // public run log) until it happens to change. Re-save any plain one sealed, now.
 for (const name of ['INVITED', 'BANLIST', 'OWNER_MEMORY', 'PEOPLE_FACTS']) {
     const raw = process.env[name] || '';
-    if (!raw || raw.startsWith('enc:')) continue;
+    if (!raw || raw.startsWith('enc:') || raw.startsWith('encz:')) continue;
     if (!process.env.MEMORY_KEY) { console.log(`[SEAL] ${name} is stored in plain text and MEMORY_KEY is missing — cannot seal it.`); continue; }
     Promise.resolve(sealedSaver(name)(raw)).then(
         () => console.log(`[SEAL] ${name} was stored in plain text; re-saved sealed.`),

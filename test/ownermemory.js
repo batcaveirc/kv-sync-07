@@ -18,7 +18,11 @@ let f = 0; const c = (n, ok, d = '') => { if (!ok) f++; console.log(`  [${ok ? '
     c('…but not notes on people who are not', !/old songs/.test(m.promptLines(['zed'])));
     c(',memory summarises it', /Memory: 3 instructions, 1 note/.test(m.summary()[0]), m.summary()[0]);
     await m.flush();
-    c('it is saved SEALED, never readable in the public logs', saved.length === 1 && saved[0].startsWith('enc:') && !/ruchi/.test(saved[0]));
+    c('it is saved SEALED, never readable in the public logs', saved.length === 1 && saved[0].startsWith('encz:') && !/ruchi/.test(saved[0]));
+    // 2026-12-22: compressed before sealing — a 38.7 KB list sealed past GitHub's 48 KB
+    // variable limit and was refused. An older uncompressed 'enc:' value still opens.
+    { const { seal: sl, open: op } = require('../ownermemory'); const big = JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ n: 'nick' + i, h: 'x.y.' + i + '.ip', by: 'Brooke98', at: 1796333072468 + i })));
+      c('a large list seals well under the 48 KB limit and reads back', sl(big).length < 48000 && op(sl(big)) === big, String(sl(big).length)); }
     const back = new OwnerMemory({ load: () => saved[0], isKnown: (w) => known.has(w) });
     c('after a restart it is all still there', back.entries.length === 4 && back.linked('voice').has('shazzu'));
     c('"forget ruchi" forgets her', /forgot 1/.test(back.tell('forget ruchi').reply) && !/old songs/.test(back.promptLines(['ruchi'])));
