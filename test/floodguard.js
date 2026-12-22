@@ -66,5 +66,12 @@ c('a complaint never exits the process', !/process\.exit/.test(wired),
 c('the escalation is forgiven after a clean session',
   /floodComplaints = 0/.test(src) && /clean ten-minute session/.test(src));
 
+// 2026-12-21, real lines from one run: six slowdowns, none from the server.
+for (const l of [':throttleup!throttleup@nuenpo.lku7.2hgp.3a80.2402.IP JOIN #allindiachat.com * :https://allindiachat.chatsansar.com',
+                 ':throttleup!throttleup@fer.kpt.38.1.IP QUIT :Ping timeout: 2 minutes',
+                 ':cloud.hybridirc.com 353 Emma28 = #allindiachat.com :Dina48 _Nisha_ floodking Rahul-Tamil-Dubai'])
+  c(`not a complaint: ${l.slice(0, 50)}…`, !isFloodComplaint(l));
+c('a real server complaint still counts', isFloodComplaint(':cloud.hybridirc.com NOTICE Emma28 :*** You are sending too fast (throttled)'));
+
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

@@ -288,7 +288,10 @@ class Host {
         }
 
         s.ice = s.ice.filter((x) => t - x < 60 * MIN);
-        const iceOk = t - s.lastIce >= this.o.iceGap && s.ice.length < this.o.icePerHour;
+        // ,autoai makes a hosted room livelier: icebreakers twice as often.
+        const iceGap = s.lively ? Math.min(this.o.iceGap, 12 * MIN) : this.o.iceGap;
+        const icePer = s.lively ? Math.max(this.o.icePerHour, 4) : this.o.icePerHour;
+        const iceOk = t - s.lastIce >= iceGap && s.ice.length < icePer;
         if (!iceOk) return;
 
         // 3. a lull after a real conversation: pair two who were just talking

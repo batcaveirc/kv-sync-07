@@ -127,13 +127,17 @@ server.listen(0, '127.0.0.1', () => {
         // while sending NickServ IDENTIFY. The owner's fix: "add numbers to the
         // nick name". So the NAME must still be genuinely different (a pool
         // name, not its own), and it now always carries digits.
+        // CHANGED ON PURPOSE 2026-12-22: with no pool the name is random
+        // (nickmaker.js) and comes in the room's own shapes — emma_27,
+        // Katherine-27, itsRiya42 — so letters-then-digits is no longer the rule.
+        // Still: a different name, never her own, always ending in digits.
         c('it asked for a different name, not its own with a number',
-          /^[A-Za-z]+\d+$/.test(first) && !/^Dracula/i.test(first),
+          /^[A-Za-z][A-Za-z_-]*\d+$/.test(first) && !/^dracula/i.test(first.replace(/^its|^x/i, '')),
           `asked for: ${JSON.stringify(first)}`);
         c('and it always carries digits, so it is nobody\'s registered nick',
           /\d$/.test(first), `asked for: ${JSON.stringify(first)}`);
         c('not the underscore the registration path would have used',
-          !/_/.test(first), `asked for: ${JSON.stringify(first)}`);
+          !/^dracula_/i.test(first), `asked for: ${JSON.stringify(first)}`);
         await waitFor(() => wearing === first);
         c('and that is what it ends up wearing', wearing === first);
 

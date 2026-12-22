@@ -83,7 +83,10 @@ jobs:
           # Both rooms: Dracula is the primary moderator in each. Luna covers
           # the gaps in the same two rooms and relays only the emoji one.
           IRC_CHANNEL: ${{ secrets.IRC_CHANNEL || '#batcave,#🅱🅰🆃🅲🅰🆅🅴' }}
-          IRC_REALNAME: ${{ secrets.IRC_REALNAME || 'Older than the room, and in no hurry' }}
+          IRC_REALNAME: ${{ vars.IRC_REALNAME || 'Kiwi IRC User' }}
+          IRC_IDENT: ${{ vars.IRC_IDENT || 'webchat' }}
+          VHOST: ${{ vars.VHOST || 'off' }}
+          BOT_SWITCHES: ${{ vars.BOT_SWITCHES }}
           NICKSERV_ACCOUNT: ${{ secrets.NICKSERV_ACCOUNT }}
 
           # Owners get every command. Admins get the moderation subset; leaving
@@ -407,8 +410,8 @@ jobs:
           # name instead of IRC_NICK; the 5-min first rotation is also
           # skipped. In recruit rooms this reads as a different bot joining
           # each run, NOT a visible "X is now known as Y" rename.
-          NICK_PICK_AT_CONNECT: ${{ secrets.NICK_PICK_AT_CONNECT || 'off' }}
-          NICK_POOL: ${{ secrets.NICK_POOL || '' }}
+          NICK_PICK_AT_CONNECT: ${{ vars.NICK_PICK_AT_CONNECT || 'on' }}
+          NICK_POOL: ${{ vars.NICK_POOL || '' }}
           NICK_ROTATE_MIN: ${{ secrets.NICK_ROTATE_MIN || '240' }}
           NICK_MAX_PER_HOUR: ${{ secrets.NICK_MAX_PER_HOUR || '1' }}
           NICK_MAXLEN: ${{ secrets.NICK_MAXLEN || '30' }}

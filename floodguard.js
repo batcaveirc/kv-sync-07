@@ -29,9 +29,16 @@ const FLOOD_WORDS = /(recvq|sendq|excess\s*flood|flooding|too\s*fast|throttl|rat
 const USER_LINE = /^:\S+!\S+ (?:PRIVMSG|NOTICE)\b/i;
 
 /** Is this server line a complaint about how much we sent? */
+// Anything a USER caused — their JOIN, QUIT, NICK, PART — or a list the server
+// sends on request (NAMES, WHO, bans). 2026-12-21: a user called "throttleup"
+// joining and quitting, and a NAMES list with "flood" in a nick, were read as
+// the server complaining — six self-imposed slowdowns in one run.
+const ANY_USER_LINE = /^:\S+!\S+ /;
+const LIST_REPLY = /^:\S+ (311|319|322|346|348|352|353|354|367) /;
+
 function isFloodComplaint(line) {
     const s = String(line || '');
-    if (USER_LINE.test(s)) return false;
+    if (USER_LINE.test(s) || ANY_USER_LINE.test(s) || LIST_REPLY.test(s)) return false;
     return FLOOD_WORDS.test(s);
 }
 

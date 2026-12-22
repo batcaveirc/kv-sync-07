@@ -1,4 +1,5 @@
 'use strict';
+const ROAST_RULE = "Roast the attacker, not a defence speech: make THEM look small and the person they went after look untouchable. Never describe that person as hurt, weak, a victim or needing protection - no \"he's not your punching bag\", \"leave him alone\", \"back off\", \"don't talk about him like that\". Answer in the attacker's own language and their own tone: if they wrote Hinglish, roast in Hinglish (Roman letters); if English, English; match how crude they were - if they swore, you can swear back just as hard; if they were mild, keep it mild. Never a slur, never a threat, nothing about their family.";
 // The owner is protected in every room where moderation is on (owner,
 // 2026-12-04: "bots should protect owner vikram and vampire from everything at
 // all cost in every room once ai mod is set to on in them they can reply to
@@ -52,8 +53,8 @@ class OwnerGuard {
                 + `Line from ${speaker}: "${String(text).slice(0, 300)}"\n`
                 + 'Is it insulting, mocking, hostile, or putting him down (not friendly teasing between friends, not a question, '
                 + 'not neutral talk about him)? Reply with ONLY compact JSON: {"hostile":true|false,"reply":"..."} where reply, '
-                + 'only if hostile, is ONE short, sharp, witty line from you defending him, aimed at the speaker by name, '
-                + `under 18 words, plain text${nsfw ? ' (swearing is fine here, never a slur)' : ', no swearing'}, no threats.`);
+                + 'only if hostile, is ONE short, sharp, witty roast of the speaker, by name, under 18 words, plain text. '
+                + ROAST_RULE + (nsfw ? '' : ' This room is not adult: no swearing.'));
         } catch (e) { (this.d.log || (() => {}))('OWNER', `guard check failed: ${e.message}`); return ''; }
         const m = /\{[\s\S]*\}/.exec(String(raw || ''));
         if (!m) return '';
@@ -61,7 +62,7 @@ class OwnerGuard {
             const j = JSON.parse(m[0]);
             if (j.hostile !== true) return '';
             const line = String(j.reply || '').replace(/\s+/g, ' ').trim();
-            if (!line || line.length > 200) return '';
+            if (!line || line.length > 200 || /punching\s*bag|leave\s+(him|her|them|\w+)\s+alone|back\s+off|don'?t\s+talk\s+(about|to)\s+(him|her)|not\s+(your|ur)\s+(target|toy)|how\s+dare|chhod\s+do|usko\s+mat/i.test(line)) return '';
             (this.d.log || (() => {}))('OWNER', `defended him against ${speaker}`);
             return line;
         } catch (e) { return ''; }

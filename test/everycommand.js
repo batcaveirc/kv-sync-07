@@ -33,6 +33,9 @@ srv.listen(0,'127.0.0.1', async () => {
     IRC_SERVER:'127.0.0.1',IRC_PORT:String(PORT),IRC_TLS:'off',IRC_NICK:'Dracula',
     IRC_CHANNEL:'#batcave',FINDIT_ROOM:'#batcave-games',OWNERS:'Vikram',
     WHITELIST:'LiBu',SENTIENT_ON:'off',GROQ_API_KEY:'',FUN_ON:'on',
+    // Its own state file: ,ai on #batcave-games below was saved into the
+    // checkout's real one, and the NEXT run then found the games room already on.
+    AI_STATE_PATH:`${require('os').tmpdir()}/everycmd-${process.pid}.json`,
   }, stdio:['ignore','pipe','pipe']});
   bot.stdout.on('data',()=>{}); bot.stderr.on('data',()=>{});
   // Distinct hosts per nick: FindIt allows one seat per connection, so sharing a

@@ -67,6 +67,11 @@ const { OwnerMemory, seal: sealVar, open: openVar } = require('./ownermemory');
 const openOr = (v) => { try { return openVar(v || ''); } catch (e) { console.log(`[SEAL] ${e.message}`); return ''; } };
 const sealedSaver = (name) => { const put = githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name });
     return (json) => put(sealVar(json) || json); };
+// The owner's switches: ,off / ,on / ,autoai, kept across restarts (switches.js).
+const { Switches } = require('./switches');
+const switches = new Switches({ raw: process.env.BOT_SWITCHES || '', log: (t, m) => log(t, m),
+    save: githubSaver({ token: process.env.GH_PAT || '', repo: process.env.GITHUB_REPOSITORY || 'batcaveirc/kv-sync-07', name: 'BOT_SWITCHES' }) });
+if (switches.off) console.log('[SWITCH] I was switched OFF before the restart — staying silent until ,on.');
 const banList = new BanList({
     load: () => openOr(process.env.BANLIST),
     save: sealedSaver('BANLIST'),
@@ -144,7 +149,10 @@ const config = {
     port: parseInt(process.env.IRC_PORT || (useTls ? '6697' : '6667'), 10),
     tls: useTls,
     nick: process.env.IRC_NICK || 'Dracula',
-    realname: process.env.IRC_REALNAME || 'Older than the room, and in no hurry',
+    // What most of the room shows (2026-12-22 WHO of #batcave): webchat / Kiwi IRC User.
+    // A fixed line of our own ("Just here for the fun") marked the bots.
+    realname: process.env.IRC_REALNAME || 'Kiwi IRC User',
+    ident: process.env.IRC_IDENT || 'webchat',
     password: process.env.NICKSERV_PASS || '',
     nsAccount: process.env.NICKSERV_ACCOUNT || '',
     channels,
@@ -298,6 +306,11 @@ function saveAiState() {
             mod_guest: [...modGuestOn].sort(),
         }));
     } catch (e) { log('AI', `state save failed: ${e.message}`); }
+}
+function enableAi(chan) {
+    const k = chanKey(chan);
+    if (k === chanKey(config.channels[0] || '#batcave')) aiDisabledHome.delete(k); else aiEnabledGuest.add(k);
+    saveAiState();
 }
 function isAiEnabled(chan) {
     const k = chanKey(chan);
@@ -1163,6 +1176,14 @@ const moods = require('./moods');
 const personaLine = () => `${PERSONA_LINE}${moods.line()} `;
 const NICK_POOL = listRaw(process.env.NICK_POOL);
 const nameBank = () => (NICK_POOL.length ? NICK_POOL : DEFAULT_NAMES);
+// Random names unless NICK_POOL fixes a list (owner, 2026-12-22): a large list
+// of first names in many shapes, never the same nick twice (nickmaker.js).
+const { NickMaker } = require('./nickmaker');
+const nickMaker = new NickMaker({ culture: 'western',
+    avoid: (n) => { const k = String(n).toLowerCase();
+        try { if (require('./regulars').noteFor(k) || require('./regulars').noteFor(k.replace(/\d+$/, ''))) return true; } catch (e) { /* noop */ }
+        try { return unusableNames.has(k); } catch (e) { return false; } } });   // not built yet at connect time
+const RANDOM_NICKS = !NICK_POOL.length;
 
 // Connect-time nick variation. When on, each new RUN starts under a random
 // pool name instead of IRC_NICK, and the 5-min-after-connect first rotation
@@ -1173,7 +1194,7 @@ const nameBank = () => (NICK_POOL.length ? NICK_POOL : DEFAULT_NAMES);
 // which run is which via Actions logs; everyone else sees different bots
 // at different times.
 const NICK_PICK_AT_CONNECT = /^(1|true|yes|on)$/i.test(
-    process.env.NICK_PICK_AT_CONNECT || 'off');
+    process.env.NICK_PICK_AT_CONNECT || 'off');   // the workflow turns it on
 if (NICK_PICK_AT_CONNECT && NICK_ROTATE && nameBank().length > 1) {
     const pool = nameBank();
     const base = pool[Math.floor(Math.random() * pool.length)];
@@ -1186,7 +1207,7 @@ if (NICK_PICK_AT_CONNECT && NICK_ROTATE && nameBank().length > 1) {
     // the current nick, but the collision pattern alone is what tripped
     // the ops. Numbered nicks never collide.
     // A number after a woman's name reads as her age: 21+ only, never a minor-looking nick.
-    const pick = `${base}${21 + Math.floor(Math.random() * 78)}`;
+    const pick = (RANDOM_NICKS && nickMaker.next()) || `${base}${21 + Math.floor(Math.random() * 78)}`;
     console.log(`[INFO] Connect-time nick variation: starting as "${pick}" instead of "${config.nick}"`);
     config.nick = pick;
     currentNick = pick;
@@ -1701,6 +1722,27 @@ function dailyTopicTick() {
 setInterval(() => { try { dailyTopicTick(); } catch (e) { log('TOPIC', e.message); } }, 5 * 60000).unref?.();
 setTimeout(() => { try { dailyTopicTick(); } catch (e) { /* noop */ } }, 90000).unref?.();
 
+// ── Auto AI (,autoai) ──────────────────────────────────────────────────────
+const { AutoAi, JOIN_NOTE: AUTOAI_NOTE } = require('./autoai');
+const autoAi = new AutoAi();
+// A quiet room that is not one of ours (home rooms have host mode for this):
+// one light opener now and then, to the room, never two of ours in a row.
+setInterval(() => {
+    if (switches.off) return;
+    for (const room of switches.autoai) {
+        if (homeChannels.has(chanKey(room)) || !members.has(chanKey(room)) || !isAiEnabled(room)) continue;
+        const lines = recentSaid.get(chanKey(room)) || [];
+        const last = lines[lines.length - 1];
+        const humans = [...(members.get(chanKey(room)) || [])].filter((n) => !isOneOfOurs(n) && !isMe(n) && !SERVICE_NICK.test(n)).length;
+        if (!autoAi.wantsOpener(room, { lastLineAt: last ? last.at : 0, lastWasOurs: !!last && (isMe(last.nick) || isOneOfOurs(last.nick)), humans })) continue;
+        if (!aiRateOk()) continue;
+        autoAi.openerSaid(room);
+        generateProactiveLine(`The room ${room} has gone quiet with ${humans} people in it. Say ONE short, light line to the room that `
+            + 'people would actually answer — a random thought, a playful question, a small complaint about your day. No greeting, no names.')
+            .then((r) => { if (r) { log('AUTOAI', `opener in ${room}`); chatSay(room, r); } }).catch(() => {});
+    }
+}, 60000).unref?.();
+
 // ── Host mode (,host) ─────────────────────────────────────────────────────
 // Built here, after the recruiter, and driven by one 60s timer. Every line it
 // says goes through say() → the paced queue; its AI calls go through the
@@ -1734,6 +1776,12 @@ const host = new Host({
     aiPerHour: Number(process.env.HOST_AI_PER_HOUR) || 10,
     inviteBatch: Number(process.env.HOST_INVITE_BATCH) || 15,
 });
+// Auto AI rooms from before the restart come back on (switches.js).
+for (const room of switches.autoai) {
+    enableAi(room);
+    if (homeChannels.has(chanKey(room))) host.on(room).lively = true;
+    console.log(`[AUTOAI] on in ${room} (kept from before the restart)`);
+}
 // Auto voice: now and then a witty line to someone talking, as a voice clip.
 const { AutoVoice } = require('./autovoice');
 const autoVoice = new AutoVoice();
@@ -2100,6 +2148,39 @@ function leakBlocked(data) {
     }
     return true;
 }
+// ── The owner's switches, the stay-out list, and the platform filter ─────────
+const { scrubPlatform } = require('./scrub');
+// Rooms that refused or removed us: never knocked on again for a day (2026-12-22:
+// one room was joined 34 times in a run, and rejoining after a kick is how a bot
+// gets banned). The owner's own ,join clears a room from it.
+const stayOut = new Map();
+function keepOut(room, why, ms = 24 * 3600000) {
+    const k = chanKey(room);
+    if (!k || (typeof homeChannels !== 'undefined' && homeChannels.has(k))) return;
+    const was = stayOut.get(k);
+    stayOut.set(k, { until: Date.now() + ms, why });
+    if (!was) log('STAYOUT', `${room}: ${why} — not rejoining for ${Math.round(ms / 3600000)}h`);
+    if (typeof recruiter !== 'undefined' && recruiter && recruiter.channels.some((c) => chanKey(c) === k)) {
+        recruiter.markBanned(room, why.slice(0, 40)); flushRecruitBans(recruiter);
+    }
+}
+function stayingOut(room) {
+    const e = stayOut.get(chanKey(room));
+    if (!e) return false;
+    if (Date.now() > e.until) { stayOut.delete(chanKey(room)); return false; }
+    return true;
+}
+let platformDropLogged = 0;
+function platformSafe(data) {
+    const s = String(data);
+    if (!/github|gh_pat|workflow|kv-sync|relay-notes|batcaveirc/i.test(s)) return s;
+    // A chat line to a room that names the platform is dropped, not reworded.
+    if (/^(?:@\S+ )?PRIVMSG #/i.test(s) && /github|gh_pat|kv-sync|relay-notes|batcaveirc/i.test(s)) {
+        if (Date.now() - platformDropLogged > 60000) { platformDropLogged = Date.now(); log('SCRUB', 'dropped a room line that named the platform'); }
+        return '';
+    }
+    return scrubPlatform(s);
+}
 function outboundAllowed(data) {
     if (leakBlocked(data)) return false;
     if (SPEAK_ANYWHERE) return true;
@@ -2140,6 +2221,14 @@ function send(data) {
 
 function sendNow(data) {
     if (!socket || !socket.writable) return;
+    data = platformSafe(data);
+    if (!data) return;
+    if (!switches.allows(data, (r) => isOurChannel(r))) return;
+    if (/^JOIN /i.test(data)) {
+        const rooms = data.slice(5).split(' ')[0].split(',').filter((r) => homeChannels.has(chanKey(r)) || !stayingOut(r));
+        if (!rooms.length) return;
+        data = `JOIN ${rooms.join(',')}`;
+    }
     if (!outboundAllowed(data)) return;
     // Protocol keepalives must never sit in a queue.
     if (/^(PONG|PING|QUIT)/.test(data)) { socket.write(data + '\r\n'); return; }
@@ -2899,6 +2988,18 @@ function foldNick(sNick) {
  * A host cannot drift when somebody is renamed.
  */
 const OUR_HOSTS = new Set(list(process.env.OUR_HOSTS).map((h) => String(h).toLowerCase()));
+const { bannedUs } = require('./banwatch');
+const banCheck = new Map();      // room -> masks being collected
+const banChecked = new Map();    // room -> when we last read its bans
+const VHOST_ON = /^(1|on|true|yes)$/i.test(String(process.env.VHOST || 'off'));
+// Our bots' login ACCOUNTS, hashed (the repo is public): with vhosts off and nicks
+// random, the account is the one thing a sibling cannot change.
+const OUR_ACCOUNT_HASHES = new Set(list(process.env.OUR_ACCOUNT_HASHES || '6582eb2b8a029a21,09b6d2197b2ee848'));
+const acctHash = (a) => require('crypto').createHash('sha256').update(String(a).toLowerCase()).digest('hex').slice(0, 16);
+function hasOurAccount(nick) {
+    const a = accountOf.get(String(nick || '').toLowerCase());
+    return !!a && OUR_ACCOUNT_HASHES.has(acctHash(a));
+}
 
 function wearsOurHost(nick) {
     if (!OUR_HOSTS.size) return false;
@@ -2915,6 +3016,7 @@ function isOneOfOurs(nick) {
     // By host as well as by name, so a rename cannot make one of ours look like a
     // stranger to the rest of the fleet.
     if (wearsOurHost(nick)) return true;
+    if (hasOurAccount(nick)) return true;
     const mark = (process.env.CHORUS_MARK || '').trim();
     return !!mark && (realnameOf.get(n) || '') === mark;
 }
@@ -4149,6 +4251,7 @@ function proactiveSystemPrompt() {
 // or null; failure is silent on purpose — a quiet moment is better than an
 // error announcement.
 async function generateProactiveLine(ctx) {
+    if (switches.off) return null;
     try {
         const data = await groqChat({
             model: config.groqModel, temperature: 0.95, max_tokens: 128,
@@ -5994,19 +6097,26 @@ function songRequest(msg, me = '') {
 // guest room and still ran an older copy - "Vikram: " on every reply, no
 // follow-ups, no hush, a dropped reply never retried). True when handled.
 /** One witty diss aimed at this exact line, or '' — never a slur (talkBlock drops those) or a threat. */
+// How a clapback is written (owner, 2026-12-22): "it should not try to show him as weak
+// instead reply or roast the person that is attacking and reply in same language" —
+// "in their own language as in their own tone of insults".
+const ROAST_RULE = "Roast the attacker, not a defence speech: make THEM look small and the person they went after look untouchable. Never describe that person as hurt, weak, a victim or needing protection - no \"he's not your punching bag\", \"leave him alone\", \"back off\", \"don't talk about him like that\". Answer in the attacker's own language and their own tone: if they wrote Hinglish, roast in Hinglish (Roman letters); if English, English; match how crude they were - if they swore, you can swear back just as hard; if they were mild, keep it mild. Never a slur, never a threat, nothing about their family.";
+const VICTIM_FRAMING = /punching\s*bag|leave\s+(him|her|them|\w+)\s+alone|back\s+off|don'?t\s+talk\s+(about|to)\s+(him|her)|not\s+(your|ur)\s+(target|toy)|how\s+dare|chhod\s+do|usko\s+mat/i;
+
 async function tailoredDiss(chan, nick, msg, hit) {
     if (!isAiEnabled(chan) || !aiRateOk()) return '';
     const nsfw = nsfwRooms.has(chanKey(chan));
     const ask = groqChat({ model: config.groqModel, temperature: 0.9, max_tokens: 120, messages: [
         { role: 'system', content: `You are ${currentNick}. ${PERSONA_LINE}` },
         { role: 'user', content: `${nick} just said this in the room, attacking ${hit.who}: "${String(msg).slice(0, 300)}"\n`
-            + `Clap back at ${nick} with ONE sharp, witty diss that answers what they actually said - roast them, `
-            + `defend ${hit.who}. Under 18 words, plain text, start with their name. `
-            + `${nsfw ? 'Swearing is fine here.' : 'No swearing.'} Never a slur, never a threat, nothing about their family.` },
+            + `Clap back at ${nick} with ONE sharp, witty roast that answers what they actually said. Under 18 words, `
+            + `plain text, start with their name. ${ROAST_RULE}${nsfw ? '' : ' This room is not adult: no swearing.'}` },
     ] }).then((d) => String(d?.choices?.[0]?.message?.content || '').replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, ''));
     try {
         const line = await Promise.race([ask, new Promise((r) => setTimeout(() => r(''), 6000))]);
-        return line && line.length <= 200 && !require('./lang').isHindi(line) ? line : '';
+        // The diss is in the attacker's language (owner, 2026-12-22), so no English
+        // check here; a line that casts the person as a victim is thrown away.
+        return line && line.length <= 200 && !VICTIM_FRAMING.test(line) ? line : '';
     } catch (e) { return ''; }
 }
 
@@ -6117,6 +6227,7 @@ function replyIfAddressed(tgt, nick, msg) {
 // --- Witty AI reply (for mentions when sentient mode is off) ---
 async function getAIResponse(prompt, who, chan, opts = {}) {
     if (!config.groqKey && !config.geminiKey && !config.pollinationsKey) return null;
+    if (switches.silent(chan)) return null;      // ,off: not one token spent
     // Feature #25: per-room AI toggle. Silence in disabled rooms before any
     // budget is spent, so the toggle feels instant. Home rooms default on;
     // guest (,join'd) rooms default off until owner says ,AI on.
@@ -6915,9 +7026,21 @@ function verifyServices(attempt = 1) {
 }
 
 // --- Command handler (, prefix) ---
+// Commands whose first word is already a room of their own.
+const ROOM_ARG_NATIVE = new Set(['join', 'part', 'topic']);
+/** Owner, admins, and operators of OUR rooms — never an op of somebody else's room. */
+function isMainMod(nick) { return isAdmin(nick) || [...homeChannels].some((c) => isChannelMod(c, nick)); }
 function handleCommand(chan, nick, message) {
     const args = message.slice(PREFIX.length).trim().split(/\s+/);
     const cmd = (args.shift() || '').toLowerCase();
+    // Any command can name the room it is for, right after the command:
+    // ,autoai #kiss on · ,ai #kiss off · ,nsfw #kiss on — typed from any room
+    // (owner, 2026-12-22). Answers still come privately to whoever typed it.
+    let roomGiven = '';
+    if (args[0] && /^#\S+$/.test(args[0]) && !ROOM_ARG_NATIVE.has(cmd) && isMainMod(nick)) {
+        roomGiven = args.shift();
+        chan = roomGiven;
+    }
     const target = args[0];
     const owner = isOwner(nick);
     // Channel operators run the room, so they run the bot. Relying on a secret
@@ -6925,8 +7048,11 @@ function handleCommand(chan, nick, message) {
     // channel, and it silently denied people who plainly are in charge.
     // Owner-set: every operator gets every command. The confirm step on ,mass
     // is what stops a slip becoming thirty removals, not the permission check.
-    const admin = isAdmin(nick) || isChannelMod(chan, nick);
-    log('CMD', `${nick} ,${cmd}`);
+    // Powerful commands: the owner and the main mods only (owner, 2026-12-22). An
+    // operator of some other room the bot visits used to count, by being opped
+    // THERE — so a stranger's op in KissChat could steer her.
+    const admin = isMainMod(nick);
+    log('CMD', `${nick} ,${cmd}${roomGiven ? ` (for ${roomGiven})` : ''}`);
     // Where a command's answer goes: PRIVATELY, to whoever asked.
     //
     // Settled by the owner, 2026-09-14, after both alternatives were tried live.
@@ -6968,6 +7094,54 @@ function handleCommand(chan, nick, message) {
     if (fun.handle(nick, chan, cmd, args)) return;
 
     switch (cmd) {
+        // ,off — the whole bot does nothing at all (no chat, moderation, invites,
+        // hosting, nick changes, AI) until ,on. ,off #room / ,on #room — just there.
+        // Kept across restarts. Owner and main mods only (owner, 2026-12-22).
+        case 'off':
+        case 'on': {
+            if (!admin) { reply('Access denied.'); break; }
+            const turnOn = cmd === 'on';
+            switches.bypass = true;
+            try {
+                if (roomGiven) {
+                    switches.setOff(!turnOn, roomGiven);
+                    reply(turnOn ? `On again in ${roomGiven}.` : `Off in ${roomGiven}: I won't say or do anything there until ,on ${roomGiven}.`);
+                } else {
+                    switches.setOff(!turnOn);
+                    reply(turnOn ? 'On again — back to normal everywhere.'
+                        : 'Off everywhere: no chat, no moderation, no invites, nothing, until someone with access types ,on.');
+                }
+            } finally { switches.bypass = false; }
+            log('SWITCH', `${nick} ,${cmd}${roomGiven ? ` ${roomGiven}` : ''}`);
+            break;
+        }
+        // ,autoai [#room] on|off|status — keep the conversation going there: join
+        // in on what people are saying, start things in a quiet room, welcome
+        // newcomers (owner, 2026-12-22). See autoai.js.
+        case 'autoai': {
+            if (!admin) { reply('Access denied.'); break; }
+            const room = chan;
+            if (!String(room).startsWith('#')) { reply('Which room? ,autoai #room on'); break; }
+            const sub = (args[0] || 'status').toLowerCase();
+            const here = members.has(chanKey(room));
+            if (sub === 'on') {
+                if (!here) { reply(`I'm not in ${room} — ,join ${room} first.`); break; }
+                switches.setAuto(room, true);
+                if (homeChannels.has(chanKey(room))) { const st = host.on(room); st.lively = true; st.ownerOn = st.ownerOn || owner; }
+                if (!isAiEnabled(room)) { enableAi(room); }
+                reply(`Auto AI ON in ${room}: I'll join in on what people say, start things when it goes quiet`
+                    + `${homeChannels.has(chanKey(room)) ? ', welcome newcomers and invite while it is quiet' : ''}. ,autoai ${room} off to stop.`);
+            } else if (sub === 'off') {
+                switches.setAuto(room, false);
+                const st = host.rooms.get(String(room).toLowerCase());
+                if (st) st.lively = false;
+                reply(`Auto AI OFF in ${room}: I answer when spoken to, nothing more.`);
+            } else {
+                reply(`Auto AI is ${switches.auto(room) ? 'ON' : 'OFF'} in ${room}${switches.auto(room) ? ` — ${autoAi.status(room)}` : ''}.`);
+            }
+            log('AUTOAI', `${nick} ,autoai ${room} ${sub}`);
+            break;
+        }
         // Help by ROLE, and shorter for it.
         //
         // One blob listed every moderator command to everybody, so a newcomer
@@ -7034,6 +7208,9 @@ function handleCommand(chan, nick, message) {
                     + ',host on|off|status (welcomes, icebreakers, invites; an owner\'s on can only be undone by an owner) · '
                     + ',recruit on|off|now|all · ,hopup [now] · ,badword · ,strict · ,linkfilter · ,raidguard · '
                     + ',sentient · ,nick now|back|status');
+                reply('\x02Switches\x02: \x02,off\x02 / \x02,on\x02 — I do nothing at all, then come back · '
+                    + '\x02,autoai on|off\x02 — keep the chat going here (join in, start things when quiet) · '
+                    + '\x02Any room, from any room\x02: put the room after the command — ,autoai #room on · ,off #room · ,ai #room on · ,nsfw #room off.');
                 break;
             }
             if (topic === 'owner' && owner) {
@@ -7334,6 +7511,7 @@ function handleCommand(chan, nick, message) {
             if (!admin || !target) { if (admin) reply( 'Usage: ,join #room'); break; }
             const room = target.startsWith('#') ? target : '#' + target;
             if (isOurChannel(room)) { reply( `Already in ${room}.`); break; }
+            stayOut.delete(chanKey(room));      // the owner's choice overrides a stay-out
             channelSet.add(chanKey(room));
             config.channels.push(room);
             send(`JOIN ${room}`);
@@ -8313,7 +8491,7 @@ function connect() {
         // Probed: the server advertises it (CAP LS, 2026-11-30).
         send('CAP REQ :extended-join account-notify multi-prefix server-time message-tags invite-notify');
         send(`NICK ${config.nick}`);
-        send(`USER ${config.nick} 0 * :${config.realname}`);
+        send(`USER ${config.ident || config.nick} 0 * :${config.realname}`);
         setTimeout(() => { if (!hasJoined) config.channels.forEach((c) => send(`JOIN ${c}`)); }, 5000);
     };
 
@@ -8454,6 +8632,7 @@ function nextInCycle() {
 
 function nextRotationName(withNumber, forceBase) {
     const now = String(currentNick).toLowerCase();
+    if (RANDOM_NICKS) { const r = nickMaker.next(currentNick); if (r && r.toLowerCase() !== now) return r; }
     // On a retry the base is NOT a fresh choice: the name we asked for came back
     // taken, so the thing to number is THAT name. Picking a different one
     // instead would be answering a question nobody asked.
@@ -8480,7 +8659,7 @@ function rotationAllowed() {
 }
 
 function rotateNick() {
-    if (!NICK_ROTATE) return false;
+    if (!NICK_ROTATE || switches.off) return false;
     if (!ready || !socket || !socket.writable) return false;
     // Not while the room is locked down. A raid is when a rename looks most
     // like evasion, and the moment the room most needs to know which name is
@@ -8834,7 +9013,10 @@ function handleLine(line) {
     // The server advertises ACCEPT=30 in 005, so a short peer list fits easily.
     // NOT here — see acceptPeer(). The server can only accept a nick that
     // exists, and at registration the standbys may not have connected yet.
-        send('PRIVMSG HostServ :ON');        // reapply the vhost after a reconnect
+        // No vhost by default (owner, 2026-12-22): a fixed vhost marked the bot under every
+        // nick and let one room's ban follow it; the plain cloak changes with every run.
+        // Rooms that banned our old vhost are kept out of by banwatch.js instead.
+        if (VHOST_ON) send('PRIVMSG HostServ :ON');
         log('OK', `Registered as ${currentNick}.`);
         // Identify to the ACCOUNT immediately — the two-arg form works even if NickServ
         // enforcement already bumped us to a Guest nick, and fast identify keeps our nick.
@@ -9043,7 +9225,9 @@ function handleLine(line) {
         }, 2500);
     }
     if (command === '900' || (command === 'NOTICE' && /identified|logged in/i.test(msg))) {
-        if (!hasJoined) config.channels.forEach((c) => send(`JOIN ${c}`));
+        // Drop the vhost the login just applied BEFORE joining, so rooms never see it.
+        if (command === '900' && !VHOST_ON) send('PRIVMSG HostServ :OFF');
+        if (!hasJoined) setTimeout(() => { if (!hasJoined) config.channels.forEach((c) => send(`JOIN ${c}`)); }, VHOST_ON ? 0 : 1500);
         // 900 is RPL_LOGGEDIN and its last parameter is the account the server
         // says we are. Take it from there, never from config: NICKSERV_ACCOUNT
         // held a value that did not match, so the bot failed to recognise its
@@ -9124,6 +9308,13 @@ function handleLine(line) {
     // Remember every user@host we see — needed for bans that actually hold.
     const userHost = (prefix.match(/^:\S+?!(\S+)/) || [])[1];
     if (nick && userHost) { hostOf.set(nick.toLowerCase(), userHost); rememberHost(nick, userHost); }
+    // ,off: nothing is processed — no AI, no moderation, no facts, no games —
+    // except the switch itself from the owner or a main mod (switches.js).
+    if (command === 'PRIVMSG' && nick && switches.silent(/^#/.test(tgt || '') ? tgt : '')) {
+        if (/^#/.test(tgt || '') && isOurChannel(tgt) && isCommand(msg) && isMainMod(nick)
+                && ['on', 'off', 'autoai', 'help'].includes(msg.slice(PREFIX.length).trim().split(/\s+/)[0].toLowerCase())) handleCommand(tgt, nick, msg);
+        return;
+    }
     if (command === 'PRIVMSG' && nick && /^britty$/i.test(nick) && !String(tgt || '').startsWith('#')
         && /^boty@/i.test(userHost || '')) {
         britty.hear(String(msg || ''));
@@ -9149,6 +9340,18 @@ function handleLine(line) {
     // recruiter's list. Mark it banned so joinRecruitRooms stops hammering
     // every 5 min, and so ,recruit explain() reports it accurately. Once
     // per entry — a flapping ban would otherwise spam the owner.
+    // Someone else's room said no: stay out for a day instead of knocking every
+    // few minutes. 470 = full, and the server moved us to another room instead.
+    const REFUSED = { 470: 'room full (forwarded)', 471: 'room full', 473: 'invite-only', 474: 'banned',
+        475: 'needs a key', 477: 'needs a registered nick', 489: 'needs a secure connection', 520: 'opers only' };
+    if (REFUSED[command] && params[1] && /^#/.test(params[1]) && !homeChannels.has(chanKey(params[1]))) {
+        keepOut(params[1], REFUSED[command]);
+        if (command === '470' && params[2] && /^#/.test(params[2]) && !isOurChannel(params[2])) {
+            const to = params[2];
+            setTimeout(() => { send(`PART ${to}`); members.delete(chanKey(to)); }, 3000);
+            log('STAYOUT', `forwarded from ${params[1]} to ${to} — leaving ${to}`);
+        }
+    }
     if (['471', '473', '474', '475', '477', '489'].includes(command) && params[1] && BRITTY_ROOM
             && chanKey(params[1]) === chanKey(BRITTY_ROOM)) {
         const next = BRITTY_ROOMS[BRITTY_ROOMS.indexOf(BRITTY_ROOM) + 1] || '';
@@ -9199,6 +9402,26 @@ function handleLine(line) {
         log('WARN', `Locked out of ${chan} (${command}: ${String(params[2] || '').slice(0, 80)}) as ${currentNick} — asked ChanServ (attempt ${tried}).`);
         setTimeout(() => { if (!members.has(key)) send(`JOIN ${chan}`); }, 4000);
         return;
+    }
+    if (command === '367' && banCheck.has(chanKey(params[1] || '')) && params[2]) banCheck.get(chanKey(params[1])).push(params[2]);
+    if (command === '368' && banCheck.has(chanKey(params[1] || ''))) {
+        const room = params[1];
+        const masks = banCheck.get(chanKey(room)); banCheck.delete(chanKey(room));
+        const uh = hostOf.get(String(currentNick).toLowerCase()) || '';
+        const acct = accountOf.get(String(currentNick).toLowerCase()) || config.nsAccount || '';
+        const hit = bannedUs(masks, { nick: currentNick, ident: uh.split('@')[0] || config.ident, host: uh.split('@')[1] || '',
+            oldHosts: [...OUR_HOSTS], accounts: acct ? [acct] : [], realname: config.realname, channels: [...members.keys()] });
+        if (hit) {
+            log('BANWATCH', `${room} bans ${hit.why} (${hit.mask}) — leaving and staying out`);
+            send(`PART ${room}`);
+            members.delete(chanKey(room));
+            if (recruiter) { recruiter.markBanned(room, 'banlist'); flushRecruitBans(recruiter); }
+            if (BRITTY_ROOM && chanKey(room) === chanKey(BRITTY_ROOM)) {
+                const next = BRITTY_ROOMS[BRITTY_ROOMS.indexOf(BRITTY_ROOM) + 1] || '';
+                BRITTY_ROOM = next; britty.ready = false;
+                if (next) setTimeout(() => send(`JOIN ${next}`), 5000);
+            }
+        }
     }
     // ,banlist import: collect the channel's bans (367), then on the end (368)
     // save the plain ones to GitHub and only THEN clear them from the channel.
@@ -9698,6 +9921,12 @@ function handleLine(line) {
         ourJoinAt.set(chanKey(c), Date.now());
         log('OK', `Joined ${c}`);
         if (BRITTY_ROOM && chanKey(c) === chanKey(BRITTY_ROOM)) { britty.ready = true; log('BRITTY', `sitting quietly in ${c}`); }
+        // Someone else's room: read its bans and leave if one means us (banwatch.js).
+        if (!homeChannels.has(chanKey(c)) && chanKey(c) !== chanKey(TRUST_CHANNEL) && Date.now() - (banChecked.get(chanKey(c)) || 0) > 6 * 3600000) {
+            banChecked.set(chanKey(c), Date.now());
+            banCheck.set(chanKey(c), []);
+            setTimeout(() => send(`MODE ${c} b`), 2500);
+        }
         if (BRITTY_ROOM && !britty.ready && !britty.joinSent && isOurChannel(c)) {
             britty.joinSent = true;
             setTimeout(() => { send('ACCEPT +Britty'); send(`JOIN ${BRITTY_ROOM}`); }, 20000);
@@ -9961,7 +10190,15 @@ function handleLine(line) {
             // Rejoining under a name nobody recognises, moments after being
             // removed, is how a bot gets banned instead of let back in.
             revertNick(`kicked from ${tgt}`);
-            setTimeout(() => send(`JOIN ${tgt}`), 3000);
+            // Our own rooms we go straight back to. Someone else's room after its op
+            // removed us — never: walking back in is how a bot gets banned.
+            if (homeChannels.has(chanKey(tgt)) || chanKey(tgt) === chanKey(TRUST_CHANNEL)) setTimeout(() => send(`JOIN ${tgt}`), 3000);
+            else {
+                // A room we were sent into with ,join is dropped from our list too.
+                channelSet.delete(chanKey(tgt));
+                config.channels = config.channels.filter((c) => chanKey(c) !== chanKey(tgt));
+                keepOut(tgt, `kicked by ${nick}`, 7 * 24 * 3600000);
+            }
         } else if (ready && nick && nick.toLowerCase() !== currentNick.toLowerCase()
                    && !isOwner(nick)
                    && (isProtectedFromKick(victim)
@@ -10239,6 +10476,28 @@ function handleLine(line) {
                 return;
             }
         }
+        // ,autoai: join in on what people say to the room (autoai.js).
+        if (switches.auto(tgt) && isAiEnabled(tgt) && !isOneOfOurs(nick) && !isMe(nick) && !SERVICE_NICK.test(nick)
+            && !(recruiter && recruiter.unwelcome && recruiter.unwelcome(nick) === 'underage')) {
+            const lines = recentSaid.get(chanKey(tgt)) || [];
+            const ours = [...lines].reverse().find((e) => e && e.at && (isMe(e.nick) || isOneOfOurs(e.nick)));
+            const since = ours ? lines.filter((e) => e && e.at > ours.at && !isMe(e.nick) && !isOneOfOurs(e.nick)).length : 0;
+            // Who a line can be aimed at: the member list plus whoever just spoke
+            // (a nick list lags a fresh join) — never the speaker or ourselves.
+            const present = [...new Set([...(members.get(chanKey(tgt)) || []), ...lines.slice(-30).map((e) => e && e.nick).filter(Boolean)])]
+                .filter((n) => n.toLowerCase() !== String(nick).toLowerCase());
+            const why = autoAi.decide(tgt, { msg, fromUs: false, lastOursAt: ours ? ours.at : 0, humanLinesSinceOurs: since,
+                aimedElsewhere: Away.aimedElsewhere(msg, present, currentNick) });
+            if (why && aiRateOk()) {
+                autoAi.joined(tgt);
+                getAIResponse(msg, nick, tgt, { free: true, note: AUTOAI_NOTE }).then((r) => {
+                    if (!r || /^\s*skip\b/i.test(r)) return;
+                    log('AUTOAI', `joined in on ${nick} in ${tgt} (${why})`);
+                    setTimeout(() => chatSay(tgt, r), typingDelay(r, Math.random, Number(process.env.TYPING_MAX_MS ?? 14000)));
+                }).catch(() => {});
+                return;
+            }
+        }
         fun.ambient(tgt, nick, msg);          // rare unprompted quip on greetings
     }
 }
@@ -10310,7 +10569,7 @@ async function shutdown(sig) {
     // Hand the room over to a fresh runner BEFORE we quit, so DarkCloud is not
     // offline between runs (handoff gap of 0-40 min on throttled cron).
     try { await dispatchSuccessor(sig); } catch (e) { /* never block the quit */ }
-    try { send('QUIT :The bats scatter into the night... 🦇'); } catch (e) { /* noop */ }
+    try { send('QUIT :Leaving'); /* what clients say; a themed line marked every restart */ } catch (e) { /* noop */ }
     setTimeout(() => process.exit(0), 800);
 }
 process.on('SIGTERM', () => { shutdown('SIGTERM'); });
